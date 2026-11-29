@@ -1,0 +1,138 @@
+using System.Collections;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+public class MenuButtonHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
+{
+    [Header("Highlight (wipe lama)")]
+    [SerializeField] private Image highlightImage;
+
+    [Header("Accent Bar")]
+    [SerializeField] private RectTransform accentBar;
+
+    [Header("Diagonal Shine (looping)")]
+    [SerializeField] private RectTransform diagonalFill;
+    [SerializeField] private float shineTravelDistance = 600f;
+    [SerializeField] private float shineSpeed = 1.5f;
+    [SerializeField] private float shineLoopDelay = 0.3f;
+
+    [Header("Timing")]
+    [SerializeField] private float animDuration = 0.25f;
+
+    private Vector2 diagonalStartPos;
+    private Vector2 diagonalEndPos;
+
+    private Coroutine highlightCoroutine;
+    private Coroutine barCoroutine;
+    private Coroutine shineLoopCoroutine;
+
+    void Awake()
+    {
+        if (highlightImage != null)
+            highlightImage.fillAmount = 0f;
+
+        if (accentBar != null)
+            accentBar.localScale = new Vector3(0f, 1f, 1f);
+
+        if (diagonalFill != null)
+        {
+            diagonalStartPos = diagonalFill.anchoredPosition;
+            diagonalEndPos = new Vector2(diagonalStartPos.x + shineTravelDistance, diagonalStartPos.y);
+            diagonalFill.gameObject.SetActive(false);
+        }
+    }
+
+    void OnDisable()
+    {
+        MenuHighlightManager.ForgetActive(this);
+    }
+
+    public void OnPointerEnter(PointerEventData eventData)
+    {
+        MenuHighlightManager.SetActive(this);
+    }
+
+    public void OnPointerExit(PointerEventData eventData)
+    {
+        MenuHighlightManager.ClearActive(this);
+    }
+
+    public void CloseHighlight()
+    {
+        if (highlightCoroutine != null) StopCoroutine(highlightCoroutine);
+        if (barCoroutine != null) StopCoroutine(barCoroutine);
+        if (shineLoopCoroutine != null) StopCoroutine(shineLoopCoroutine);
+
+        if (highlightImage != null) highlightCoroutine = StartCoroutine(WipeHighlight(0f));
+        if (accentBar != null) barCoroutine = StartCoroutine(ScaleBar(0f));
+
+        if (diagonalFill != null)
+        {
+            diagonalFill.gameObject.SetActive(false);
+            diagonalFill.anchoredPosition = diagonalStartPos;
+        }
+    }
+
+    public void OpenHighlight()
+    {
+        if (highlightCoroutine != null) StopCoroutine(highlightCoroutine);
+        if (barCoroutine != null) StopCoroutine(barCoroutine);
+        if (shineLoopCoroutine != null) StopCoroutine(shineLoopCoroutine);
+
+        if (highlightImage != null) highlightCoroutine = StartCoroutine(WipeHighlight(1f));
+        if (accentBar != null) barCoroutine = StartCoroutine(ScaleBar(1f));
+
+        if (diagonalFill != null)
+        {
+            diagonalFill.gameObject.SetActive(true);
+            shineLoopCoroutine = StartCoroutine(ShineLoop());
+        }
+    }
+
+    IEnumerator ShineLoop()
+    {
+        while (true)
+        {
+            diagonalFill.anchoredPosition = diagonalStartPos;
+
+            float elapsed = 0f;
+            while (elapsed < shineSpeed)
+            {
+                elapsed += Time.deltaTime;
+                diagonalFill.anchoredPosition = Vector2.Lerp(diagonalStartPos, diagonalEndPos, elapsed / shineSpeed);
+                yield return null;
+            }
+
+            diagonalFill.anchoredPosition = diagonalEndPos;
+            yield return new WaitForSeconds(shineLoopDelay);
+        }
+    }
+
+    IEnumerator WipeHighlight(float target)
+    {
+        float start = highlightImage.fillAmount;
+        float elapsed = 0f;
+        while (elapsed < animDuration)
+        {
+            elapsed += Time.deltaTime;
+            highlightImage.fillAmount = Mathf.Lerp(start, target, elapsed / animDuration);
+            yield return null;
+        }
+        highlightImage.fillAmount = target;
+    }
+
+    IEnumerator ScaleBar(float targetScaleX)
+    {
+        float start = accentBar.localScale.x;
+        float elapsed = 0f;
+        while (elapsed < animDuration)
+        {
+            elapsed += Time.deltaTime;
+            float x = Mathf.Lerp(start, targetScaleX, elapsed / animDuration);
+            accentBar.localScale = new Vector3(x, 1f, 1f);
+            yield return null;
+        }
+        accentBar.localScale = new Vector3(targetScaleX, 1f, 1f);
+    }
+}
