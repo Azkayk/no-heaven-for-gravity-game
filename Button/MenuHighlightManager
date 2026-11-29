@@ -1,0 +1,33 @@
+using UnityEngine;
+
+public static class MenuHighlightManager
+{
+    private static MenuButtonHover currentActive;
+
+    public static void SetActive(MenuButtonHover newActive)
+    {
+        if (currentActive == newActive) return;
+
+        if (currentActive != null)
+            currentActive.CloseHighlight();
+
+        currentActive = newActive;
+        currentActive.OpenHighlight();
+    }
+
+    // Dipanggil saat kursor keluar dari tombol
+    public static void ClearActive(MenuButtonHover hover)
+    {
+        if (currentActive != hover) return;
+
+        currentActive.CloseHighlight();
+        currentActive = null;
+    }
+
+    // Dipanggil saat tombol dinonaktifkan (tanpa animasi)
+    public static void ForgetActive(MenuButtonHover hover)
+    {
+        if (currentActive == hover)
+            currentActive = null;
+    }
+}
