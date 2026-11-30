@@ -1,0 +1,37 @@
+using UnityEngine;
+
+[RequireComponent(typeof(CanvasGroup))]
+public class PulseFade : MonoBehaviour
+{
+    [SerializeField] private float minAlpha = 0.35f;
+    [SerializeField] private float maxAlpha = 1f;
+    [SerializeField] private float cycleDuration = 2f; // detik untuk 1x terang-redup-terang
+
+    private CanvasGroup group;
+    private bool pulsing = true;
+
+    void Awake()
+    {
+        group = GetComponent<CanvasGroup>();
+    }
+
+    void OnEnable()
+    {
+        pulsing = true;
+    }
+
+    void Update()
+    {
+        if (!pulsing) return;
+
+        float wave = (Mathf.Sin(Time.unscaledTime * Mathf.PI * 2f / cycleDuration) + 1f) * 0.5f;
+        group.alpha = Mathf.Lerp(minAlpha, maxAlpha, wave);
+    }
+
+    // Dipanggil saat tombol diklik, supaya animasi lain tidak bentrok
+    public void StopPulse()
+    {
+        pulsing = false;
+        group.alpha = 1f;
+    }
+}
