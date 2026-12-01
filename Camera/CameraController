@@ -1,0 +1,90 @@
+using System.Collections;
+using UnityEngine;
+
+[DefaultExecutionOrder(-100)]
+public class CameraController : MonoBehaviour
+{
+    [Header("Follow Target")]
+    [SerializeField] private Transform target;
+    [SerializeField] private float followSmoothSpeed = 8f;
+
+    [Header("Vertical Framing")]
+    [Tooltip("Offset tetap ke atas dari posisi player, biar player gak persis di tengah layar (mirip Hollow Knight)")]
+    [SerializeField] private float verticalFrameOffset = 1f;
+
+    [Header("Look Offset")]
+    [SerializeField] private PlayerController playerController;
+    [SerializeField] private float offsetSmoothSpeed = 5f;
+
+    [Header("Weapon Follow Override")]
+    [Tooltip("Seberapa cepat kamera 'ngejar' pas lagi ngikutin senjata yang kelempar (biasanya lebih cepet dari follow player biasa)")]
+    [SerializeField] private float weaponFollowSmoothSpeed = 14f;
+    [Tooltip("Jeda diem sebentar di posisi terakhir senjata sebelum kamera mulai balik ke player, biar gak bikin pusing")]
+    [SerializeField] private float returnDelay = 0.4f;
+
+    private float currentOffsetY;
+    private float fixedZ;
+    private Transform followOverride;
+    private Coroutine clearOverrideRoutine;
+
+    void Start()
+    {
+        fixedZ = transform.position.z;
+    }
+
+    void LateUpdate()
+    {
+        Transform effectiveTarget = followOverride != null ? followOverride : target;
+        if (effectiveTarget == null) return;
+
+        bool isFollowingOverride = followOverride != null;
+
+        float targetOffsetY = 0f;
+        if (!isFollowingOverride && playerController != null)
+        {
+            targetOffsetY = playerController.CameraLookOffsetY;
+        }
+        currentOffsetY = Mathf.Lerp(currentOffsetY, targetOffsetY, offsetSmoothSpeed * Time.deltaTime);
+
+        float frameOffset = isFollowingOverride ? 0f : verticalFrameOffset;
+        float desiredY = effectiveTarget.position.y + frameOffset + currentOffsetY;
+        Vector3 desiredPosition = new Vector3(effectiveTarget.position.x, desiredY, fixedZ);
+
+        float smoothSpeed = isFollowingOverride ? weaponFollowSmoothSpeed : followSmoothSpeed;
+        transform.position = Vector3.Lerp(transform.position, desiredPosition, smoothSpeed * Time.deltaTime);
+    }
+
+    /// <summary>
+    /// Kamera ngikutin target ini sementara (misal senjata yang lagi kelempar), gantiin target utama.
+    /// </summary>
+    public void SetFollowOverride(Transform overrideTarget)
+    {
+        if (clearOverrideRoutine != null)
+        {
+            StopCoroutine(clearOverrideRoutine);
+            clearOverrideRoutine = null;
+        }
+
+        followOverride = overrideTarget;
+    }
+
+    /// <summary>
+    /// Balikin kamera buat ngikutin target utama (player) lagi, setelah jeda sebentar (returnDelay)
+    /// biar transisinya gak kaget/motong tiba-tiba.
+    /// </summary>
+    public void ClearFollowOverride()
+    {
+        if (clearOverrideRoutine != null)
+        {
+            StopCoroutine(clearOverrideRoutine);
+        }
+        clearOverrideRoutine = StartCoroutine(ClearFollowOverrideAfterDelay());
+    }
+
+    private IEnumerator ClearFollowOverrideAfterDelay()
+    {
+        yield return new WaitForSeconds(returnDelay);
+        followOverride = null;
+        clearOverrideRoutine = null;
+    }
+}
