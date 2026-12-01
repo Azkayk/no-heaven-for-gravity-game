@@ -1,0 +1,61 @@
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+
+public class QuitPanelController : MonoBehaviour
+{
+    [Header("References")]
+    [SerializeField] private GameObject quitPanel;
+    [SerializeField] private GameObject yesButton;
+    [SerializeField] private GameObject playButton;   // Btn_Play
+    [SerializeField] private BeginOperationSequence sequence;
+
+    private PlayerInputActions inputActions;
+
+    private void Awake()
+    {
+        inputActions = new PlayerInputActions();
+    }
+
+    private void OnEnable()
+    {
+        // Cuma aktifkan action Pause, action lain (Jump, Attack, dll.) tetap mati
+        inputActions.Player.Pause.performed += OnPausePerformed;
+        inputActions.Player.Pause.Enable();
+    }
+
+    private void OnDisable()
+    {
+        inputActions.Player.Pause.performed -= OnPausePerformed;
+        inputActions.Player.Pause.Disable();
+    }
+
+    private void OnDestroy()
+    {
+        inputActions.Dispose();
+    }
+
+    private void OnPausePerformed(InputAction.CallbackContext context)
+    {
+        // Jangan buka panel saat animasi Begin Operation sedang jalan
+        if (sequence != null && sequence.IsRunning) return;
+
+        if (quitPanel.activeSelf) CloseQuit();
+        else OpenQuit();
+    }
+
+    public void OpenQuit()
+    {
+        quitPanel.SetActive(true);
+        EventSystem.current.SetSelectedGameObject(null);
+        EventSystem.current.SetSelectedGameObject(yesButton);
+    }
+
+    public void CloseQuit()
+    {
+        quitPanel.SetActive(false);
+        EventSystem.current.SetSelectedGameObject(null);
+        if (playButton != null)
+            EventSystem.current.SetSelectedGameObject(playButton);
+    }
+}
