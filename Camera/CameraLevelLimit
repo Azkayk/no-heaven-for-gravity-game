@@ -1,0 +1,93 @@
+using UnityEngine;
+
+/// <summary>
+/// Menjepit kamera supaya tepi layar tidak melewati tepi level.
+/// Jalan SETELAH CameraController (execution order tinggi + LateUpdate).
+/// Player tetap bisa bergerak bebas, hanya kamera yang berhenti.
+/// </summary>
+[DefaultExecutionOrder(1000)]
+[RequireComponent(typeof(Camera))]
+public class CameraLevelLimit : MonoBehaviour
+{
+    [Header("Batas kiri-kanan (world X, TEPI LEVEL bukan posisi kamera)")]
+    [SerializeField] private bool limitHorizontal = true;
+    [SerializeField] private float levelLeftEdge = -18f;
+    [SerializeField] private float levelRightEdge = 18f;
+
+    [Header("Opsional: batas atas-bawah (world Y)")]
+    [SerializeField] private bool limitVertical = false;
+    [SerializeField] private float levelBottomEdge = -10f;
+    [SerializeField] private float levelTopEdge = 10f;
+
+    private Camera cam;
+
+    private void Awake()
+    {
+        cam = GetComponent<Camera>();
+    }
+
+    private void LateUpdate()
+    {
+        Vector3 p = transform.position;
+        float halfH = cam.orthographicSize;
+        float halfW = halfH * cam.aspect;
+
+        if (limitHorizontal)
+            p.x = ClampAxis(p.x, levelLeftEdge + halfW, levelRightEdge - halfW);
+
+        if (limitVertical)
+            p.y = ClampAxis(p.y, levelBottomEdge + halfH, levelTopEdge - halfH);
+
+        transform.position = p;
+    }
+
+    // Kalau level lebih sempit dari layar, kamera dikunci di tengah
+    private static float ClampAxis(float value, float min, float max)
+    {
+        if (min > max) return (min + max) * 0.5f;
+        return Mathf.Clamp(value, min, max);
+    }
+
+    // ---------- Bantuan atur batas lewat Editor ----------
+
+    [ContextMenu("Set Left Edge From Current View")]
+    private void SetLeftFromView()
+    {
+        var c = GetComponent<Camera>();
+        levelLeftEdge = transform.position.x - c.orthographicSize * c.aspect;
+        MarkDirty();
+    }
+
+    [ContextMenu("Set Right Edge From Current View")]
+    private void SetRightFromView()
+    {
+        var c = GetComponent<Camera>();
+        levelRightEdge = transform.position.x + c.orthographicSize * c.aspect;
+        MarkDirty();
+    }
+
+    private void MarkDirty()
+    {
+#if UNITY_EDITOR
+        UnityEditor.EditorUtility.SetDirty(this);
+#endif
+    }
+
+    // Garis kuning di Scene view = batas level
+    private void OnDrawGizmosSelected()
+    {
+        Gizmos.color = Color.yellow;
+        float big = 1000f;
+
+        if (limitHorizontal)
+        {
+            Gizmos.DrawLine(new Vector3(levelLeftEdge, -big, 0), new Vector3(levelLeftEdge, big, 0));
+            Gizmos.DrawLine(new Vector3(levelRightEdge, -big, 0), new Vector3(levelRightEdge, big, 0));
+        }
+        if (limitVertical)
+        {
+            Gizmos.DrawLine(new Vector3(-big, levelBottomEdge, 0), new Vector3(big, levelBottomEdge, 0));
+            Gizmos.DrawLine(new Vector3(-big, levelTopEdge, 0), new Vector3(big, levelTopEdge, 0));
+        }
+    }
+}
