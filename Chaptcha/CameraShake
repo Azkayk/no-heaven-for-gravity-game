@@ -1,0 +1,64 @@
+using UnityEngine;
+
+/// <summary>
+/// Getaran layar. Panggil CameraShake.Shake(durasi, kekuatan) dari mana saja.
+/// Getaran dilepas dulu tiap frame sebelum script kamera lain membaca posisi,
+/// jadi tidak mengganggu CameraController.
+/// </summary>
+[DefaultExecutionOrder(1050)] // setelah CameraLevelLimit (1000), sebelum bubble dialog (1100)
+public class CameraShake : MonoBehaviour
+{
+    private float duration;
+    private float timeLeft;
+    private float magnitude;
+    private Vector3 appliedOffset;
+
+    public static void Shake(float seconds, float amount)
+    {
+        if (!GameSettings.CameraShakeEnabled) return;
+
+        Camera cam = Camera.main;
+        if (cam == null) return;
+
+        var shaker = cam.GetComponent<CameraShake>();
+        if (shaker == null) shaker = cam.gameObject.AddComponent<CameraShake>();
+        shaker.Begin(seconds, amount);
+    }
+
+    public void Begin(float seconds, float amount)
+    {
+        duration = Mathf.Max(0.01f, seconds);
+        timeLeft = duration;
+        magnitude = amount;
+    }
+
+    // Lepas getaran frame lalu sebelum script kamera lain membaca posisi
+    private void Update()
+    {
+        if (appliedOffset != Vector3.zero)
+        {
+            transform.position -= appliedOffset;
+            appliedOffset = Vector3.zero;
+        }
+    }
+
+    private void LateUpdate()
+    {
+        if (timeLeft <= 0f) return;
+
+        if (!GameSettings.CameraShakeEnabled)                // tambahkan 5 baris ini
+        {
+            timeLeft = 0f;
+            return;
+        }
+
+        timeLeft -= Time.unscaledDeltaTime;
+
+        // Bergetar kuat dulu, lalu mereda di akhir
+        float fade = Mathf.Min(1f, timeLeft / (duration * 0.35f));
+        Vector2 r = Random.insideUnitCircle * magnitude * Mathf.Max(0f, fade);
+
+        appliedOffset = new Vector3(r.x, r.y, 0f);
+        transform.position += appliedOffset;
+    }
+}
