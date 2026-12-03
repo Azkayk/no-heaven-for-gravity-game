@@ -1,0 +1,1032 @@
+using System.Collections;
+using System.Collections.Generic;
+using TMPro;
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.InputSystem;
+using UnityEngine.UI;
+
+/// <summary>
+/// Urutan captcha di scene OutsideGate:
+///   1. Kotak "I'm not a robot" membesar dari HP di atas player, diklik, loading, lalu centang.
+///   2. Captcha gambar #1, lalu captcha gambar #2 (bisa dengan batas waktu).
+///   3. Di captcha yang dipilih (default ke-2), robot asisten terbang masuk. Kalau player gagal,
+///      robot menyelesaikannya. Dialog muncul di atas kepala pembicara.
+/// Pasang di object petugas. Panggil StartSequence() dari event On Interact.
+/// Memakai ProgressFlags (ada di SubwayGateController.cs).
+/// </summary>
+[DefaultExecutionOrder(1100)] // jalan setelah script kamera dan robot
+public class CaptchaSequence : MonoBehaviour
+{
+    public enum Speaker { Player, Robot, Officer }
+
+    [System.Serializable]
+    public class DialogueLine
+    {
+        public Speaker speaker;
+        [TextArea(1, 4)] public string text;
+    }
+
+    [System.Serializable]
+    public class CaptchaTile
+    {
+        public Sprite sprite;
+        [Tooltip("Centang kalau gambar ini termasuk jawaban yang benar.")]
+        public bool isCorrect;
+    }
+
+    [System.Serializable]
+    public class CaptchaChallenge
+    {
+        public string question = "Rafflesia Arnoldii";
+        [Tooltip("Gambar kecil di pojok kanan atas header (opsional).")]
+        public Sprite referenceSprite;
+        [Tooltip("Batas waktu dalam detik. 0 = tanpa batas waktu.")]
+        public float timeLimit = 0f;
+        [Tooltip("Harus 9 gambar, urut kiri ke kanan lalu atas ke bawah (nomor 1 sampai 9).")]
+        public CaptchaTile[] tiles = new CaptchaTile[9];
+    }
+
+    [System.Serializable]
+    public class TileView
+    {
+        public Button button;
+        public Image picture;
+        public TMP_Text label;
+        public GameObject selectedMark;
+    }
+
+    [System.Serializable] public class IntEvent : UnityEvent<int> { }
+
+    [Header("Isi captcha gambar (urutan = urutan tampil)")]
+    public CaptchaChallenge[] challenges =
+    {
+        MakeChallenge("Rafflesia Arnoldii", 0f, 0, 4, 8),
+        MakeChallenge("Natural Kinetic Energy", 10f, 1, 3, 5)
+    };
+    public string promptLine = "Select all images with";
+
+    [Header("UI (diisi otomatis oleh Tools > Create Captcha UI dan Add Captcha Robot UI)")]
+    public GameObject dimBackground;
+    public RectTransform checkboxPopup;
+    public Button checkboxButton;
+    public GameObject spinner;
+    public GameObject checkMark;
+    public RectTransform imagePanel;
+    public TMP_Text promptText;
+    public TMP_Text questionText;
+    public Image referenceImage;
+    public TileView[] tiles;
+    public Button verifyButton;
+    public Image timerBar;
+    public TMP_Text timerText;
+    public TMP_Text messageText;
+    public CanvasGroup failOverlay;
+    public RectTransform speechBubble;
+    public TMP_Text speechText;
+
+    [Header("Posisi kotak di atas player")]
+    [Tooltip("Kosong = dicari otomatis lewat tag Player.")]
+    public Transform player;
+    [Tooltip("Titik asal kotak keluar dari HP, relatif terhadap posisi player.")]
+    public Vector3 worldOffset = new Vector3(0f, 1.2f, 0f);
+
+    [Header("Waktu (detik)")]
+    [Tooltip("Jeda sebelum kotak muncul, untuk menunggu animasi buka HP.")]
+    public float popupDelay = 0.6f;
+    public float popDuration = 0.35f;
+    public float loadingSeconds = 1.4f;
+    public float checkShownSeconds = 0.7f;
+
+    [Header("Robot asisten")]
+    public FloatingRobot robot;
+    [Tooltip("Nomor captcha tempat robot muncul (0 = pertama, 1 = kedua).")]
+    public int assistChallengeIndex = 1;
+    [Tooltip("Posisi robot melayang relatif terhadap player.")]
+    public Vector3 robotHoverOffset = new Vector3(1.8f, 1.2f, 0f);
+    public float robotFlyInSeconds = 3f;
+    [Tooltip("Centang kalau robot terbang pergi ke kanan setelah selesai. Kosong = tetap melayang di samping player.")]
+    public bool robotLeavesWhenDone = false;
+    [Tooltip("Lama robot menyelesaikan captcha saat membantu.")]
+    public float autoSolveSeconds = 0.4f;
+    [Tooltip("Lama tulisan VERIFICATION FAILED ditampilkan.")]
+    public float failHoldSeconds = 1.5f;
+
+    [Header("Dialog")]
+    public Vector3 playerBubbleOffset = new Vector3(0f, 1.7f, 0f);
+    public Vector3 robotBubbleOffset = new Vector3(0f, 1.0f, 0f);
+    [Header("Dialog petugas sebelum captcha")]
+    [Tooltip("Kosong = object ini sendiri (Officer).")]
+    public Transform officer;
+    [Tooltip("Posisi bubble petugas relatif terhadap posisi petugas.")]
+    public Vector3 officerBubbleOffset = new Vector3(0f, 1.6f, 0f);
+    [Tooltip("Centang kalau dialog petugas diputar setiap kali interact. Kosong = hanya sekali per sesi game.")]
+    public bool playIntroEveryTime = false;
+    public string introKey = "OutsideGate_OfficerIntroSeen";
+
+    [Tooltip("Dimainkan setelah interact, sebelum captcha dimulai.")]
+    public DialogueLine[] introDialogue =
+    {
+        new DialogueLine { speaker = Speaker.Officer, text = "Hold on. You're not on today's visitor list." },
+        new DialogueLine { speaker = Speaker.Player,  text = "I'm authorized to enter. Check again." },
+        new DialogueLine { speaker = Speaker.Officer, text = "Ah, found you. Your credentials check out." },
+        new DialogueLine { speaker = Speaker.Player,  text = "Then let me through." },
+        new DialogueLine { speaker = Speaker.Officer, text = "Not so fast. You still need to complete the identity verification on your device." },
+        new DialogueLine { speaker = Speaker.Player,  text = "Seriously?" },
+        new DialogueLine { speaker = Speaker.Officer, text = "City regulations. Nothing I can do about it." }
+    };
+    [Tooltip("Jeda antar huruf (efek mengetik).")]
+    public float charDelay = 0.025f;
+    public float minLineHold = 0.9f;
+    [Tooltip("Tambahan waktu baca per huruf sebelum baris berikutnya.")]
+    public float holdPerChar = 0.03f;
+
+    [Header("Skip dialog dengan klik")]
+    [Tooltip("Klik kiri mouse di layar mana saja buat mempercepat dialog. Klik saat teks masih diketik = teks langsung tampil penuh. Klik saat teks sudah penuh = langsung ke baris berikutnya.")]
+    public bool clickToSkip = true;
+
+    [Header("Arah hadap player saat bicara dengan robot")]
+    [Tooltip("Player otomatis menghadap robot selama dialog robot.")]
+    public bool playerFacesRobot = true;
+
+    public enum FacingMethod { FlipX, ScaleX, RotateY }
+
+    [Tooltip("Cara player dibalik. Cek Inspector Enji saat berjalan ke kiri: Flip X tercentang = FlipX, Scale X jadi negatif = ScaleX, Rotation Y jadi 180 = RotateY.")]
+    public FacingMethod facingMethod = FacingMethod.FlipX;
+
+    [Tooltip("Centang kalau gambar asli player (tanpa dibalik) menghadap KANAN.")]
+    public bool playerSpriteFacesRight = true;
+
+    [Tooltip("Kembalikan arah hadap player seperti semula setelah dialog robot selesai.")]
+    public bool restoreFacingAfterDialogue = true;
+
+    [Tooltip("Dimainkan kalau player berhasil di captcha robot tanpa gagal.")]
+    public DialogueLine[] successDialogue =
+    {
+        new DialogueLine { speaker = Speaker.Player, text = "There. Was that so hard?" },
+        new DialogueLine { speaker = Speaker.Robot,  text = "...Correct." },
+        new DialogueLine { speaker = Speaker.Robot,  text = "I must admit, I wasn't expecting that." },
+        new DialogueLine { speaker = Speaker.Robot,  text = "Congratulations, human. You've exceeded my expectations. Which, admittedly, weren't very high." }
+    };
+
+    [Tooltip("Dimainkan setelah player gagal dan keluar dari captcha.")]
+    public DialogueLine[] failDialogue =
+    {
+        new DialogueLine { speaker = Speaker.Robot,  text = "Oh, dear." },
+        new DialogueLine { speaker = Speaker.Robot,  text = "Defeated by a security system designed by humans. How embarrassing." },
+        new DialogueLine { speaker = Speaker.Player, text = "Are you going to help or just stand there?" },
+        new DialogueLine { speaker = Speaker.Robot,  text = "Oh, I'm helping." },
+        new DialogueLine { speaker = Speaker.Robot,  text = "I'm helping myself understand how you managed to fail that." }
+    };
+
+    [Tooltip("Dimainkan setelah robot menyelesaikan captcha.")]
+    public DialogueLine[] assistDoneDialogue =
+    {
+        new DialogueLine { speaker = Speaker.Robot,  text = "Verification complete. It took me 0.4 seconds." },
+        new DialogueLine { speaker = Speaker.Player, text = "You could've done that earlier." },
+        new DialogueLine { speaker = Speaker.Robot,  text = "You were busy proving you weren't one of us." }
+    };
+    [Header("Perkenalan robot (setelah captcha, player masih terkunci)")]
+    public DialogueLine[] civiIntroDialogue =
+    {
+        new DialogueLine { speaker = Speaker.Player, text = "Hold on. Who are you, anyway?" },
+        new DialogueLine { speaker = Speaker.Robot,  text = "City Assistant Unit. Designation: CIVI." },
+        new DialogueLine { speaker = Speaker.Player, text = "CIVI? That's your name?" },
+        new DialogueLine { speaker = Speaker.Robot,  text = "It's my designation. But if calling me a name makes this easier for you, go ahead." },
+        new DialogueLine { speaker = Speaker.Player, text = "Fine. CIVI it is. What are you doing here?" },
+        new DialogueLine { speaker = Speaker.Robot,  text = "Dr. Sera assigned me to assist you during your stay in District 01." },
+        new DialogueLine { speaker = Speaker.Player, text = "Dr. Sera sent you?" },
+        new DialogueLine { speaker = Speaker.Robot,  text = "Correct. She requested that I meet you at the district entrance and accompany you inside once your access was approved." },
+        new DialogueLine { speaker = Speaker.Player, text = "And you decided to watch me struggle with a CAPTCHA first?" },
+        new DialogueLine { speaker = Speaker.Robot,  text = "I was evaluating your problem-solving skills." },
+        new DialogueLine { speaker = Speaker.Robot,  text = "The results were... informative." }
+    };
+
+    [Header("Gerbang terbuka (player sudah bisa jalan)")]
+    [Tooltip("Dipanggil saat gerbang mulai terbuka. Hubungkan ke GateController.Open().")]
+    public UnityEvent onGateOpen;
+    [Tooltip("Jeda sebelum dialog gerbang dimulai, supaya gerbang dan getarannya terlihat dulu.")]
+    public float gateDialogueDelay = 0.8f;
+    public DialogueLine[] gateDialogue =
+    {
+        new DialogueLine { speaker = Speaker.Officer, text = "Your access is approved. Welcome to District 01." },
+        new DialogueLine { speaker = Speaker.Robot,   text = "Come along, Enji. I'll show you around." },
+        new DialogueLine { speaker = Speaker.Player,  text = "Just don't make me solve another CAPTCHA." },
+        new DialogueLine { speaker = Speaker.Robot,   text = "No promises." }
+    };
+    [Header("Perilaku")]
+    [Tooltip("Drag Enji (Player Input) supaya player tidak bergerak selama captcha.")]
+    public PlayerInput playerInput;
+    [Tooltip("Esc membatalkan captcha. Tidak berlaku saat captcha yang ada batas waktunya.")]
+    public bool allowEscapeToCancel = true;
+    public string progressKey = "OutsideGate_CaptchaPassed";
+    [Tooltip("Hanya untuk tes: captcha bisa diulang walau sudah pernah selesai.")]
+    public bool allowReplay = false;
+
+    [Header("Event")]
+    [Tooltip("Dipanggil di awal. Hubungkan ke animasi player membuka HP.")]
+    public UnityEvent onStarted;
+    [Tooltip("Dipanggil saat berakhir (selesai atau batal). Hubungkan ke animasi menutup HP.")]
+    public UnityEvent onEnded;
+    public UnityEvent onCompleted;
+    public UnityEvent onCancelled;
+    [Tooltip("Dipanggil setiap jawaban salah atau waktu habis. Parameter = nomor captcha (0 = pertama).")]
+    public IntEvent onFailed;
+    [Tooltip("Dipanggil kalau player berinteraksi lagi setelah captcha pernah selesai.")]
+    public UnityEvent onAlreadyCompleted;
+
+    private bool running, waitingForCheckbox, checkboxClicked, tilesActive, verifyRequested, timerActive;
+    private float timeLeft;
+    private int currentChallenge = -1;
+    private readonly bool[] selected = new bool[9];
+    private Coroutine flow;
+    private Transform playerT;
+    private Camera cam;
+    private bool prevCursorVisible;
+    private CursorLockMode prevLock;
+    private Transform bubbleSpeaker;
+    private Vector3 bubbleOffset;
+    private bool gateDialogueRunning;
+    private bool facingActive;
+    private bool facingRight;
+    private SpriteRenderer playerSr;
+    private bool origFlipX;
+    private Vector3 origScale;
+    private Quaternion origRot;
+    private bool dialogueClick;
+    private int[] tileOrder;   // posisi layar -> indeks gambar di data
+
+    private static CaptchaChallenge MakeChallenge(string question, float timeLimit, params int[] correct)
+    {
+        var c = new CaptchaChallenge { question = question, timeLimit = timeLimit, tiles = new CaptchaTile[9] };
+        for (int i = 0; i < 9; i++)
+            c.tiles[i] = new CaptchaTile { isCorrect = System.Array.IndexOf(correct, i) >= 0 };
+        return c;
+    }
+
+    // ===== TAMBAH DI SINI =====
+    private void ShuffleTiles()
+    {
+        int n = tiles.Length;
+        tileOrder = new int[n];
+        for (int i = 0; i < n; i++) tileOrder[i] = i;
+
+        for (int i = n - 1; i > 0; i--)
+        {
+            int j = Random.Range(0, i + 1);
+            int tmp = tileOrder[i];
+            tileOrder[i] = tileOrder[j];
+            tileOrder[j] = tmp;
+        }
+    }
+
+    private CaptchaTile TileAt(CaptchaChallenge ch, int viewIndex)
+    {
+        if (ch.tiles == null) return null;
+        int src = (tileOrder != null && viewIndex < tileOrder.Length) ? tileOrder[viewIndex] : viewIndex;
+        return src < ch.tiles.Length ? ch.tiles[src] : null;
+    }
+
+    private void Awake()
+    {
+        checkboxButton.onClick.AddListener(() => { if (waitingForCheckbox) checkboxClicked = true; });
+        verifyButton.onClick.AddListener(() => { if (tilesActive) verifyRequested = true; });
+
+        for (int i = 0; i < tiles.Length; i++)
+        {
+            int index = i; // salin untuk lambda
+            tiles[i].button.onClick.AddListener(() => ToggleTile(index));
+        }
+
+        HideAll();
+        if (robot != null) robot.gameObject.SetActive(false);
+    }
+
+    private void OnDisable()
+    {
+        if (running) EndCommon(true);
+    }
+
+    // ---------- Dipanggil dari On Interact ----------
+
+    public void StartSequence()
+    {
+        if (running || gateDialogueRunning || challenges == null || challenges.Length == 0) return;
+
+        if (!allowReplay && ProgressFlags.Has(progressKey))
+        {
+            Debug.Log("[Captcha] Sudah pernah selesai (" + progressKey + "), tidak diulang. Centang Allow Replay untuk tes.");
+            onAlreadyCompleted.Invoke();
+            return;
+        }
+
+        flow = StartCoroutine(RunSequence());
+    }
+
+    // ---------- Alur utama ----------
+
+    private IEnumerator RunSequence()
+    {
+        running = true;
+        cam = Camera.main;
+
+        if (player != null) playerT = player;
+        else
+        {
+            var go = GameObject.FindGameObjectWithTag("Player");
+            playerT = go != null ? go.transform : null;
+        }
+
+        prevCursorVisible = Cursor.visible;
+        prevLock = Cursor.lockState;
+        Cursor.visible = true;
+        Cursor.lockState = CursorLockMode.None;
+
+        if (playerInput != null) playerInput.DeactivateInput();
+
+        // Dialog dengan petugas sebelum captcha
+        bool playIntro = introDialogue != null && introDialogue.Length > 0
+                         && (playIntroEveryTime || !ProgressFlags.Has(introKey));
+        if (playIntro)
+        {
+            yield return PlayDialogue(introDialogue);
+            ProgressFlags.Set(introKey);
+        }
+
+        onStarted.Invoke();
+
+        if (popupDelay > 0f) yield return new WaitForSecondsRealtime(popupDelay);
+
+        yield return ShowCheckbox();
+
+        for (int i = 0; i < challenges.Length; i++)
+            yield return RunChallenge(i);
+
+        // Perkenalan robot (player masih terkunci, menghadap robot)
+        if (robot != null)
+        {
+            yield return WaitForRobot();
+            BeginFacingRobot();
+            yield return PlayDialogue(civiIntroDialogue);
+            EndFacingRobot();
+        }
+
+        // Kontrol player kembali, lalu gerbang terbuka sambil dialog jalan
+        Finish();
+        StartCoroutine(RunGateSequence());
+    }
+
+    private IEnumerator RunGateSequence()
+    {
+        gateDialogueRunning = true;
+
+        onGateOpen.Invoke(); // gerbang mulai terbuka + layar bergetar
+
+        if (gateDialogueDelay > 0f) yield return new WaitForSecondsRealtime(gateDialogueDelay);
+
+        // Player sudah bisa berjalan selama dialog ini
+        if (robot != null) yield return PlayDialogue(gateDialogue);
+
+        gateDialogueRunning = false;
+    }
+    private IEnumerator ShowCheckbox()
+    {
+        currentChallenge = -1;
+        spinner.SetActive(false);
+        checkMark.SetActive(false);
+
+        dimBackground.SetActive(true);
+        checkboxPopup.localScale = Vector3.zero;
+        checkboxPopup.gameObject.SetActive(true);
+        FollowPlayer();
+
+        yield return Pop(checkboxPopup, 0f, 1f, popDuration, true);
+
+        checkboxClicked = false;
+        waitingForCheckbox = true;
+        yield return new WaitUntil(() => checkboxClicked);
+        waitingForCheckbox = false;
+
+        // Loading
+        spinner.transform.localRotation = Quaternion.identity;
+        spinner.SetActive(true);
+        float t = 0f;
+        while (t < loadingSeconds)
+        {
+            t += Time.unscaledDeltaTime;
+            spinner.transform.Rotate(0f, 0f, 360f * Time.unscaledDeltaTime);
+            yield return null;
+        }
+        spinner.SetActive(false);
+
+        // Centang
+        checkMark.SetActive(true);
+        yield return new WaitForSecondsRealtime(checkShownSeconds);
+
+        yield return Pop(checkboxPopup, 1f, 0f, popDuration * 0.6f, false);
+        checkboxPopup.gameObject.SetActive(false);
+    }
+
+    private IEnumerator RunChallenge(int index)
+    {
+        CaptchaChallenge ch = challenges[index];
+        bool hasRobot = robot != null && index == assistChallengeIndex;
+        currentChallenge = index;
+
+        ShuffleTiles();
+
+        timeLeft = ch.timeLimit;
+        SetupChallengeUI(ch);
+
+        imagePanel.localScale = Vector3.zero;
+        imagePanel.gameObject.SetActive(true);
+        yield return Pop(imagePanel, 0f, 1f, popDuration, true);
+
+        // Robot mulai terbang masuk selagi player mengerjakan captcha
+        if (hasRobot) robot.FlyIn(RobotStartPosition(), playerT, robotHoverOffset, robotFlyInSeconds);
+
+        bool passed = false;
+        bool assisted = false;
+
+        while (!passed)
+        {
+            ClearSelection();
+            verifyRequested = false;
+            tilesActive = true;
+            timeLeft = ch.timeLimit;
+            timerActive = ch.timeLimit > 0f;
+
+            bool timedOut = false;
+            bool correct = false;
+
+            while (true)
+            {
+                if (timerActive)
+                {
+                    timeLeft -= Time.unscaledDeltaTime;
+                    UpdateTimerUI(ch);
+                    if (timeLeft <= 0f) { timedOut = true; break; }
+                }
+
+                if (verifyRequested)
+                {
+                    correct = Evaluate(ch);
+                    break;
+                }
+
+                yield return null;
+            }
+
+            tilesActive = false;
+            timerActive = false;
+
+            if (correct)
+            {
+                passed = true;
+                yield return Pop(imagePanel, 1f, 0f, popDuration * 0.6f, false);
+                imagePanel.gameObject.SetActive(false);
+
+                if (hasRobot) yield return RobotSuccessEnding();
+            }
+            else if (hasRobot && !assisted)
+            {
+                assisted = true;
+                passed = true;
+                yield return FailAndAssist(index, ch);
+            }
+            else
+            {
+                yield return FailFeedback(index, timedOut);
+            }
+        }
+    }
+
+    /// <summary>
+    /// PLACEHOLDER untuk captcha tanpa robot: jawaban salah atau waktu habis hanya menggetarkan panel,
+    /// mengosongkan pilihan, lalu mengulang captcha yang sama. Konsekuensi lain bisa dipasang di onFailed.
+    /// </summary>
+    private IEnumerator FailFeedback(int index, bool timedOut)
+    {
+        messageText.text = timedOut ? "Time's up! Try again." : "Please try again.";
+        onFailed.Invoke(index);
+
+        Vector2 basePos = imagePanel.anchoredPosition;
+        float t = 0f;
+        const float shakeTime = 0.4f;
+        while (t < shakeTime)
+        {
+            t += Time.unscaledDeltaTime;
+            float x = Mathf.Sin(t * 60f) * 14f * (1f - t / shakeTime);
+            imagePanel.anchoredPosition = basePos + new Vector2(x, 0f);
+            yield return null;
+        }
+        imagePanel.anchoredPosition = basePos;
+
+        yield return new WaitForSecondsRealtime(0.5f);
+        messageText.text = "";
+    }
+
+    // ---------- Robot ----------
+
+    private IEnumerator RobotSuccessEnding()
+    {
+        dimBackground.SetActive(false);
+        yield return WaitForRobot();
+
+        BeginFacingRobot();
+        yield return PlayDialogue(successDialogue);
+        EndFacingRobot();
+
+        yield return RobotLeaveIfNeeded();
+    }
+
+    private IEnumerator FailAndAssist(int index, CaptchaChallenge ch)
+    {
+        onFailed.Invoke(index);
+
+        // 1. Panel menggelap + VERIFICATION FAILED, lalu keluar dari captcha
+        yield return ShowFailOverlay();
+        yield return Pop(imagePanel, 1f, 0f, popDuration * 0.6f, false);
+        imagePanel.gameObject.SetActive(false);
+        failOverlay.gameObject.SetActive(false);
+        dimBackground.SetActive(false);
+
+        // 2. Dialog robot dan player (player menghadap robot)
+        yield return WaitForRobot();
+        BeginFacingRobot();
+        yield return PlayDialogue(failDialogue);
+
+        // 3. Captcha muncul lagi dan diselesaikan robot
+        timeLeft = ch.timeLimit;
+        SetupChallengeUI(ch);
+        dimBackground.SetActive(true);
+        imagePanel.localScale = Vector3.zero;
+        imagePanel.gameObject.SetActive(true);
+        yield return Pop(imagePanel, 0f, 1f, popDuration, true);
+
+        yield return AutoSolve(ch);
+        yield return new WaitForSecondsRealtime(0.4f);
+
+        yield return Pop(imagePanel, 1f, 0f, popDuration * 0.6f, false);
+        imagePanel.gameObject.SetActive(false);
+        dimBackground.SetActive(false);
+
+        // 4. Dialog penutup, lalu player kembali ke arah semula
+        yield return PlayDialogue(assistDoneDialogue);
+        EndFacingRobot();
+
+        yield return RobotLeaveIfNeeded();
+    }
+
+    private IEnumerator ShowFailOverlay()
+    {
+        failOverlay.alpha = 0f;
+        failOverlay.gameObject.SetActive(true);
+
+        float t = 0f;
+        const float fade = 0.3f;
+        while (t < fade)
+        {
+            t += Time.unscaledDeltaTime;
+            failOverlay.alpha = Mathf.Clamp01(t / fade);
+            yield return null;
+        }
+        failOverlay.alpha = 1f;
+
+        yield return new WaitForSecondsRealtime(failHoldSeconds);
+    }
+
+    private IEnumerator AutoSolve(CaptchaChallenge ch)
+    {
+        ClearSelection();
+
+        var correctIdx = new List<int>();
+        for (int i = 0; i < tiles.Length; i++)
+        {
+            CaptchaTile t = TileAt(ch, i);
+            if (t != null && t.isCorrect) correctIdx.Add(i);
+        }
+
+        float step = autoSolveSeconds / (correctIdx.Count + 1f);
+        float elapsed = 0f;
+
+        foreach (int i in correctIdx)
+        {
+            yield return new WaitForSecondsRealtime(step);
+            selected[i] = true;
+            tiles[i].selectedMark.SetActive(true);
+
+            elapsed += step;
+            if (ch.timeLimit > 0f)
+            {
+                timeLeft = ch.timeLimit - elapsed;
+                UpdateTimerUI(ch);
+            }
+        }
+
+        // Langkah terakhir = "menekan Verify"
+        yield return new WaitForSecondsRealtime(step);
+    }
+
+    private IEnumerator WaitForRobot()
+    {
+        yield return new WaitUntil(() => robot == null || robot.HasArrived);
+    }
+
+    private IEnumerator RobotLeaveIfNeeded()
+    {
+        if (robotLeavesWhenDone && robot != null)
+            yield return robot.FlyAway(RobotStartPosition(), robotFlyInSeconds * 0.7f);
+    }
+
+    private Vector3 RobotStartPosition()
+    {
+        if (cam == null) cam = Camera.main;
+        if (playerT == null) return Vector3.zero;
+        if (cam == null) return playerT.position + new Vector3(12f, 3f, 0f);
+
+        // Di luar sisi kanan layar
+        Vector3 p = cam.ViewportToWorldPoint(new Vector3(1.15f, 0.8f, Mathf.Abs(cam.transform.position.z)));
+        p.z = playerT.position.z;
+        return p;
+    }
+
+    // ---------- Dialog ----------
+
+    private IEnumerator PlayDialogue(DialogueLine[] lines)
+    {
+        if (lines == null || lines.Length == 0 || speechBubble == null) yield break;
+        if (cam == null) cam = Camera.main;
+
+        // Selama dialog, klik kiri dipakai buat lanjut. Jangan sampai klik itu ikut memicu serangan Enji
+        // (penting di dialog gerbang, saat player sudah bisa digerakkan).
+        GameplayInputBlocker.SetDialogue(true);
+
+        foreach (DialogueLine line in lines)
+        {
+            Transform speaker;
+            Vector3 offset;
+
+            switch (line.speaker)
+            {
+                case Speaker.Robot:
+                    speaker = robot != null ? robot.transform : playerT;
+                    offset = robotBubbleOffset;
+                    break;
+                case Speaker.Officer:
+                    speaker = officer != null ? officer : transform;
+                    offset = officerBubbleOffset;
+                    break;
+                default:
+                    speaker = playerT;
+                    offset = playerBubbleOffset;
+                    break;
+            }
+
+            if (speaker == null) continue;
+
+            bool changed = !speechBubble.gameObject.activeSelf || speaker != bubbleSpeaker;
+            bubbleSpeaker = speaker;
+            bubbleOffset = offset;
+
+            if (changed)
+            {
+                speechBubble.localScale = Vector3.zero;
+                speechBubble.gameObject.SetActive(true);
+            }
+
+            // Ukuran bubble dihitung dari teks penuh, supaya tidak berubah saat diketik
+            speechText.text = line.text;
+            speechText.maxVisibleCharacters = 99999;
+            speechText.ForceMeshUpdate();
+            LayoutRebuilder.ForceRebuildLayoutImmediate(speechBubble);
+            int total = speechText.textInfo.characterCount;
+            speechText.maxVisibleCharacters = 0;
+
+            PositionBubble();
+            if (changed) yield return Pop(speechBubble, 0f, 1f, 0.2f, true);
+
+            // Efek mengetik. Klik = langsung tampilkan seluruh teks.
+            bool skippedTyping = false;
+            for (int i = 1; i <= total; i++)
+            {
+                speechText.maxVisibleCharacters = i;
+
+                yield return WaitOrClick(charDelay);
+                if (dialogueClick)
+                {
+                    skippedTyping = true;
+                    break;
+                }
+            }
+
+            speechText.maxVisibleCharacters = 99999;
+
+            // Klik yang barusan dipakai buat nampilin teks penuh jangan langsung dihitung lagi buat lanjut baris
+            if (skippedTyping) yield return null;
+
+            // Tahan sebentar biar kebaca. Klik = langsung lanjut ke baris berikutnya.
+            yield return WaitOrClick(Mathf.Max(minLineHold, total * holdPerChar));
+        }
+
+        yield return Pop(speechBubble, 1f, 0f, 0.15f, false);
+        speechBubble.gameObject.SetActive(false);
+        bubbleSpeaker = null;
+
+        GameplayInputBlocker.SetDialogue(false);
+    }
+
+    /// <summary>True di frame saat tombol kiri mouse baru ditekan (kalau Click To Skip aktif).</summary>
+    private bool ClickPressed()
+    {
+        if (!clickToSkip) return false;
+
+        Mouse mouse = Mouse.current;
+        return mouse != null && mouse.leftButton.wasPressedThisFrame;
+    }
+
+    /// <summary>
+    /// Menunggu sekian detik, tapi berhenti lebih awal kalau player klik.
+    /// Hasilnya ada di dialogueClick (true = berhenti karena klik).
+    /// </summary>
+    private IEnumerator WaitOrClick(float seconds)
+    {
+        dialogueClick = false;
+
+        float t = 0f;
+        while (t < seconds)
+        {
+            if (ClickPressed())
+            {
+                dialogueClick = true;
+                yield break;
+            }
+
+            t += Time.unscaledDeltaTime;
+            yield return null;
+        }
+    }
+
+    private void PositionBubble()
+    {
+        if (bubbleSpeaker == null || cam == null) return;
+        Vector3 sp = cam.WorldToScreenPoint(bubbleSpeaker.position + bubbleOffset);
+        speechBubble.position = new Vector3(sp.x, sp.y, 0f);
+    }
+
+    // ---------- Selesai / batal ----------
+
+    private void Finish()
+    {
+        EndCommon(false);
+        ProgressFlags.Set(progressKey);
+        onCompleted.Invoke();
+        onEnded.Invoke();
+    }
+
+    private void Cancel()
+    {
+        if (flow != null) StopCoroutine(flow);
+        flow = null;
+
+        EndCommon(true);
+        onCancelled.Invoke();
+        onEnded.Invoke();
+    }
+
+    private void EndCommon(bool hideRobot)
+    {
+        running = false;
+        tilesActive = false;
+        timerActive = false;
+        waitingForCheckbox = false;
+        currentChallenge = -1;
+        bubbleSpeaker = null;
+
+        // Pengaman: dialog bisa terputus di tengah jalan (misal dibatalkan), jadi lepas blokir serangan di sini juga
+        GameplayInputBlocker.SetDialogue(false);
+
+        EndFacingRobot();
+        HideAll();
+        if (hideRobot && robot != null) robot.gameObject.SetActive(false);
+
+        if (playerInput != null) playerInput.ActivateInput();
+        Cursor.visible = prevCursorVisible;
+        Cursor.lockState = prevLock;
+    }
+
+    // ---------- Update ----------
+
+    private void Update()
+    {
+        if (!running) return;
+
+        // Gambar yang dipilih mengecil sedikit, seperti reCAPTCHA
+        if (imagePanel.gameObject.activeSelf)
+        {
+            float k = 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime);
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                RectTransform pic = tiles[i].picture.rectTransform;
+                Vector3 target = selected[i] ? Vector3.one * 0.86f : Vector3.one;
+                pic.localScale = Vector3.Lerp(pic.localScale, target, k);
+            }
+        }
+
+        bool timed = currentChallenge >= 0 && challenges[currentChallenge].timeLimit > 0f;
+        var kb = Keyboard.current;
+        if (allowEscapeToCancel && !timed && kb != null && kb.escapeKey.wasPressedThisFrame)
+            Cancel();
+    }
+
+    private void LateUpdate()
+    {
+        ApplyFacing();
+
+        if (checkboxPopup != null && checkboxPopup.gameObject.activeSelf)
+            FollowPlayer();
+
+        if (speechBubble != null && speechBubble.gameObject.activeSelf)
+            PositionBubble();
+    }
+
+    private void FollowPlayer()
+    {
+        if (cam == null) cam = Camera.main;
+        if (playerT == null || cam == null) return;
+
+        Vector3 sp = cam.WorldToScreenPoint(playerT.position + worldOffset);
+        checkboxPopup.position = new Vector3(sp.x, sp.y, 0f);
+    }
+
+    // ---------- Captcha gambar ----------
+    // ---------- Arah hadap player ----------
+
+    private void BeginFacingRobot()
+    {
+        if (!playerFacesRobot || playerT == null || facingActive) return;
+
+        playerSr = playerT.GetComponentInChildren<SpriteRenderer>();
+        origFlipX = playerSr != null && playerSr.flipX;
+        origScale = playerT.localScale;
+        origRot = playerT.rotation;
+
+        facingRight = robot != null && robot.transform.position.x > playerT.position.x;
+        Debug.Log("[Facing] flipX=" + origFlipX + " | scaleX=" + origScale.x + " | rotY=" + origRot.eulerAngles.y + " | robotDiKanan=" + facingRight);
+        facingActive = true;
+    }
+
+    private void EndFacingRobot()
+    {
+        if (!facingActive) return;
+        facingActive = false;
+
+        if (playerT == null || !restoreFacingAfterDialogue) return;
+
+        switch (facingMethod)
+        {
+            case FacingMethod.FlipX:
+                if (playerSr != null) playerSr.flipX = origFlipX;
+                break;
+            case FacingMethod.ScaleX:
+                playerT.localScale = origScale;
+                break;
+            case FacingMethod.RotateY:
+                playerT.rotation = origRot;
+                break;
+        }
+    }
+
+    private void ApplyFacing()
+    {
+        if (!facingActive || playerT == null) return;
+
+        if (robot != null)
+        {
+            float dx = robot.transform.position.x - playerT.position.x;
+            if (Mathf.Abs(dx) > 0.2f) facingRight = dx > 0f; // zona mati supaya tidak bolak-balik
+        }
+
+        // Kalau gambar asli menghadap kanan: hadap kanan = tidak dibalik
+        bool flipped = facingRight ? !playerSpriteFacesRight : playerSpriteFacesRight;
+
+        switch (facingMethod)
+        {
+            case FacingMethod.FlipX:
+                if (playerSr != null) playerSr.flipX = flipped;
+                break;
+            case FacingMethod.ScaleX:
+                {
+                    Vector3 s = playerT.localScale;
+                    s.x = Mathf.Abs(origScale.x) * (flipped ? -1f : 1f);
+                    playerT.localScale = s;
+                    break;
+                }
+            case FacingMethod.RotateY:
+                playerT.rotation = Quaternion.Euler(origRot.eulerAngles.x, flipped ? 180f : 0f, origRot.eulerAngles.z);
+                break;
+        }
+    }
+
+    private void SetupChallengeUI(CaptchaChallenge ch)
+    {
+        promptText.text = promptLine;
+        questionText.text = ch.question;
+
+        bool hasRef = ch.referenceSprite != null;
+        referenceImage.gameObject.SetActive(hasRef);
+        if (hasRef) referenceImage.sprite = ch.referenceSprite;
+
+        bool timed = ch.timeLimit > 0f;
+        timerBar.gameObject.SetActive(timed);
+        timerText.gameObject.SetActive(timed);
+        if (timed) UpdateTimerUI(ch);
+        messageText.text = "";
+
+        for (int i = 0; i < tiles.Length; i++)
+        {
+            CaptchaTile t = TileAt(ch, i);
+            Sprite sp = t != null ? t.sprite : null;
+
+            tiles[i].picture.sprite = sp;
+            // Tanpa gambar: warna placeholder + nomor, supaya tetap bisa dites
+            tiles[i].picture.color = sp != null ? Color.white : Color.HSVToRGB(i / 9f, 0.35f, 0.75f);
+            tiles[i].label.gameObject.SetActive(sp == null);
+            tiles[i].picture.rectTransform.localScale = Vector3.one;
+        }
+
+        ClearSelection();
+    }
+
+    private void ToggleTile(int index)
+    {
+        if (!tilesActive) return;
+        selected[index] = !selected[index];
+        tiles[index].selectedMark.SetActive(selected[index]);
+    }
+
+    private void ClearSelection()
+    {
+        for (int i = 0; i < selected.Length; i++)
+        {
+            selected[i] = false;
+            if (i < tiles.Length) tiles[i].selectedMark.SetActive(false);
+        }
+    }
+
+    private bool Evaluate(CaptchaChallenge ch)
+    {
+        for (int i = 0; i < tiles.Length; i++)
+        {
+            CaptchaTile t = TileAt(ch, i);
+            bool shouldSelect = t != null && t.isCorrect;
+            if (selected[i] != shouldSelect) return false;
+        }
+        return true;
+    }
+
+    private void UpdateTimerUI(CaptchaChallenge ch)
+    {
+        float f = Mathf.Clamp01(timeLeft / ch.timeLimit);
+        timerBar.rectTransform.localScale = new Vector3(f, 1f, 1f);
+        timerBar.color = Color.Lerp(new Color(0.9f, 0.2f, 0.2f), new Color(0.29f, 0.56f, 0.89f), Mathf.Clamp01(f / 0.4f));
+        timerText.text = Mathf.Max(0f, timeLeft).ToString("0.0") + "s";
+    }
+
+    // ---------- Util ----------
+
+    private void HideAll()
+    {
+        if (dimBackground != null) dimBackground.SetActive(false);
+        if (checkboxPopup != null) checkboxPopup.gameObject.SetActive(false);
+        if (imagePanel != null) imagePanel.gameObject.SetActive(false);
+        if (spinner != null) spinner.SetActive(false);
+        if (checkMark != null) checkMark.SetActive(false);
+        if (failOverlay != null) failOverlay.gameObject.SetActive(false);
+        if (speechBubble != null) speechBubble.gameObject.SetActive(false);
+    }
+
+    private IEnumerator Pop(RectTransform rt, float from, float to, float duration, bool overshoot)
+    {
+        float t = 0f;
+        rt.localScale = Vector3.one * from;
+
+        while (t < duration)
+        {
+            t += Time.unscaledDeltaTime;
+            float p = Mathf.Clamp01(t / duration);
+            float e = overshoot ? EaseOutBack(p) : p * p;
+            rt.localScale = Vector3.one * Mathf.LerpUnclamped(from, to, e);
+            yield return null;
+        }
+
+        rt.localScale = Vector3.one * to;
+    }
+
+    private static float EaseOutBack(float p)
+    {
+        const float c1 = 1.70158f;
+        const float c3 = c1 + 1f;
+        return 1f + c3 * Mathf.Pow(p - 1f, 3f) + c1 * Mathf.Pow(p - 1f, 2f);
+    }
+}
