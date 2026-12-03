@@ -1,0 +1,198 @@
+using System.Collections;
+using UnityEngine;
+
+/// <summary>
+/// Robot asisten melayang ala Pod di NieR: Automata.
+/// Terbang masuk dari luar layar, melayang naik turun, dan mengikuti player.
+/// Dikendalikan oleh CaptchaSequence (jangan diaktifkan manual, otomatis tersembunyi di awal).
+/// </summary>
+[DefaultExecutionOrder(2000)]
+public class FloatingRobot : MonoBehaviour
+{
+    [Header("Melayang")]
+    [SerializeField] private float bobAmplitude = 0.12f;
+    [SerializeField] private float bobSpeed = 2.2f;
+
+    [Header("Setelah tiba")]
+    [Tooltip("Robot mengikuti player secara halus setelah sampai di sampingnya.")]
+    [SerializeField] private bool followAfterArrival = true;
+    [SerializeField] private float followSmooth = 5f;
+
+    [Header("Menghadap player")]
+    [Tooltip("Centang kalau gambar robot aslinya menghadap KANAN.")]
+    [SerializeField] private bool spriteFacesRight = false;
+    [Header("Posisi di belakang player")]
+    private const bool stayBehindPlayer = false;
+    [Tooltip("Jeda sebelum robot pindah sisi setelah player berbalik (detik).")]
+    [SerializeField] private float flipDelay = 0.3f;
+
+    private float behindSign = 1f;     // sisi robot terhadap player: +1 kanan, -1 kiri
+    private float flipTimer;
+    [Tooltip("Robot dianggap sudah sampai di posisi belakang kalau jaraknya (sumbu X) lebih kecil dari ini.")]
+    [SerializeField] private float arriveThreshold = 0.25f;
+    private bool facingLeftState = true;   // arah hadap yang sedang ditampilkan
+    private bool relocating;   // true = player sudah berbalik, robot belum sampai di sisi baru
+    private float lastBaseX;
+    private float stillTimer;
+    [Tooltip("Kecepatan (unit/detik) di bawah ini dianggap robot sudah diam.")]
+    [SerializeField] private float stillSpeed = 0.15f;
+    [Tooltip("Robot harus diam selama ini (detik) sebelum menyamakan hadap dengan player.")]
+    [SerializeField] private float stillBeforeTurn = 0.25f;
+
+    public bool HasArrived { get; private set; }
+    /// <summary>True = robot menghadap arah yang sama dengan player. False = robot menghadap ke player (untuk dialog).</summary>
+    public bool MatchPlayerFacing { get; set; }
+
+    /// <summary>Arah hadap robot saat ini.</summary>
+    public bool IsFacingLeft { get; private set; } = true;
+
+    private SpriteRenderer sr;
+    private Transform target;
+    private Vector3 hoverOffset;
+    private Vector3 basePos;
+    private bool following;
+
+    private void Awake()
+    {
+        sr = GetComponentInChildren<SpriteRenderer>();
+        basePos = transform.position;
+    }
+
+    /// <summary>Terbang dari posisi start menuju samping player (tidak menunggu selesai).</summary>
+    public void FlyIn(Vector3 startWorld, Transform player, Vector3 offset, float duration)
+    {
+        target = player;
+        hoverOffset = offset;
+        HasArrived = false;
+        following = false;
+        basePos = startWorld;
+        transform.position = startWorld;
+
+        gameObject.SetActive(true);
+        StopAllCoroutines();
+        StartCoroutine(FlyInRoutine(startWorld, duration));
+    }
+
+    private IEnumerator FlyInRoutine(Vector3 start, float duration)
+    {
+        duration = Mathf.Max(0.01f, duration);
+        float t = 0f;
+
+        while (t < duration)
+        {
+            t += Time.unscaledDeltaTime;
+            float p = Mathf.SmoothStep(0f, 1f, t / duration);
+            basePos = Vector3.Lerp(start, target.position + hoverOffset, p);
+            yield return null;
+        }
+
+        basePos = target.position + hoverOffset;
+        HasArrived = true;
+        following = followAfterArrival;
+        facingLeftState = IsFacingLeft;
+    }
+
+    /// <summary>
+    /// Terbang ke satu titik tetap di dunia lalu diam di situ (TIDAK ngikutin player),
+    /// tapi tetap menghadap player. Dipakai buat nunjukin arah (misal di samping pintu).
+    /// faceTarget = player yang dihadap (boleh kosong kalau robot sudah punya target dari FlyIn).
+    /// </summary>
+    public void HoldAt(Vector3 worldPos, float duration, Transform faceTarget = null)
+    {
+        if (faceTarget != null) target = faceTarget;
+
+        following = false;
+        HasArrived = false;
+
+        gameObject.SetActive(true);
+        StopAllCoroutines();
+        StartCoroutine(HoldRoutine(worldPos, duration));
+    }
+
+    private IEnumerator HoldRoutine(Vector3 endWorld, float duration)
+    {
+        duration = Mathf.Max(0.01f, duration);
+        Vector3 start = basePos;
+        float t = 0f;
+
+        while (t < duration)
+        {
+            t += Time.unscaledDeltaTime;
+            basePos = Vector3.Lerp(start, endWorld, Mathf.SmoothStep(0f, 1f, t / duration));
+            yield return null;
+        }
+
+        basePos = endWorld;
+        HasArrived = true;
+    }
+
+    /// <summary>Balik mengikuti player (setelah HoldAt).</summary>
+    public void ResumeFollowing()
+    {
+        if (target != null) following = true;
+        facingLeftState = IsFacingLeft;
+    }
+
+    /// <summary>Terbang pergi ke titik tujuan lalu menyembunyikan diri.</summary>
+    public IEnumerator FlyAway(Vector3 endWorld, float duration)
+    {
+        following = false;
+        duration = Mathf.Max(0.01f, duration);
+        Vector3 start = basePos;
+        float t = 0f;
+
+        while (t < duration)
+        {
+            t += Time.unscaledDeltaTime;
+            basePos = Vector3.Lerp(start, endWorld, Mathf.SmoothStep(0f, 1f, t / duration));
+            yield return null;
+        }
+
+        gameObject.SetActive(false);
+    }
+
+    private void LateUpdate()
+    {
+        if (following && target != null)
+        {
+            Vector3 off = hoverOffset;
+
+            if (stayBehindPlayer)
+            {
+                float wantSign = target.localScale.x < 0f ? -1f : 1f;
+                if (wantSign != behindSign)
+                {
+                    flipTimer += Time.unscaledDeltaTime;
+                    if (flipTimer >= flipDelay)
+                    {
+                        behindSign = wantSign;
+                        flipTimer = 0f;
+                        relocating = true;   // mulai berpindah ke sisi baru
+                    }
+                }
+                else flipTimer = 0f;
+
+                off.x = Mathf.Abs(hoverOffset.x) * behindSign;
+            }
+
+            Vector3 goal = target.position + off;
+            basePos = Vector3.Lerp(basePos, goal, 1f - Mathf.Exp(-followSmooth * Time.unscaledDeltaTime));
+            Debug.Log("[Robot] following=" + following + " pos=" + basePos + " player=" + target.position);
+        }
+
+        float vx = (basePos.x - lastBaseX) / Mathf.Max(Time.unscaledDeltaTime, 0.0001f);
+        lastBaseX = basePos.x;
+        if (Mathf.Abs(vx) > stillSpeed) stillTimer = 0f;
+        else stillTimer += Time.unscaledDeltaTime;
+        transform.position = basePos + Vector3.up * (Mathf.Sin(Time.unscaledTime * bobSpeed) * bobAmplitude);
+
+        if (target != null)
+        {
+            // PlayerController: Scale X positif = menghadap kiri, negatif = menghadap kanan
+            bool faceLeft = target.localScale.x > 0f;
+
+            IsFacingLeft = faceLeft;
+            if (sr != null) sr.flipX = spriteFacesRight ? faceLeft : !faceLeft;
+        }
+    }
+}
