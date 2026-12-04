@@ -1,0 +1,38 @@
+using System;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+public class CheckpointBench : MonoBehaviour
+{
+    [Tooltip("ID unik bangku ini, misal 'Bench_Distrik1_01'. Dipakai buat identifikasi checkpoint, bukan ditampilkan ke player.")]
+    [SerializeField] private string checkpointId;
+
+    [Tooltip("Nama wilayah yang ditampilkan di Select Profile & dipakai buat cari gambar di Resources/RegionImages/<nama ini>. Kosongkan buat pakai nama scene otomatis.")]
+    [SerializeField] private string regionDisplayName;
+    [Tooltip("Titik respawn di depan bangku. Kosong = pakai posisi bangku.")]
+    [SerializeField] private Transform respawnPoint;
+
+    // Disambungkan ke onInteract UnityEvent milik InteractionPrompt di GameObject yang sama/terkait
+    public void OnBenchInteract()
+    {
+        string sceneName = SceneManager.GetActiveScene().name;
+        string regionName = string.IsNullOrEmpty(regionDisplayName) ? sceneName : regionDisplayName;
+
+        Vector3 spawnPos = respawnPoint != null ? respawnPoint.position : transform.position;
+
+        var checkpoint = new CheckpointData
+        {
+            checkpointId = checkpointId,
+            regionName = regionName,
+            sceneName = sceneName,
+            savedAtIso = DateTime.Now.ToString("o"),
+            playtimeAtCheckpoint = SaveManager.Instance.GetCurrentPlaytime(),
+            posX = spawnPos.x,
+            posY = spawnPos.y
+        };
+
+        Debug.Log($"[Bench] slot={SaveManager.Instance.CurrentSlotIndex}, region='{regionName}', id='{checkpointId}'");
+        SaveManager.Instance.AppendCheckpoint(checkpoint);
+        Debug.Log($"Checkpoint tersimpan di '{regionName}'.");
+    }
+}
