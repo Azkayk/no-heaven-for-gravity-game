@@ -1,0 +1,128 @@
+using System.Collections;
+using UnityEngine;
+using UnityEngine.Events;
+
+/// <summary>
+/// Gerbang OutsideGate: terbuka dengan animasi geser + layar bergetar saat Open() dipanggil.
+/// Kalau captcha sudah pernah selesai (dalam sesi game ini), gerbang langsung terbuka saat scene dimuat.
+/// </summary>
+public class GateController : MonoBehaviour
+{
+    [Header("Penanda progres")]
+    [Tooltip("Harus SAMA dengan Progress Key di komponen Captcha Sequence.")]
+    [SerializeField] private string progressKey = "OutsideGate_CaptchaPassed";
+
+    [Header("Gerbang bergeser (opsional)")]
+    [Tooltip("Gerbang yang bergeser saat terbuka. Kosongkan kalau pakai Animator saja.")]
+    [SerializeField] private Transform gate;
+    [Tooltip("Jarak geser dari posisi tertutup. Contoh (0, 5, 0) = naik, (4, 0, 0) = geser ke kanan.")]
+    [SerializeField] private Vector3 openOffset = new Vector3(0f, 5f, 0f);
+    [SerializeField] private float openSeconds = 2.2f;
+    [SerializeField] private AnimationCurve curve = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
+
+    [Header("Animator (opsional)")]
+    [SerializeField] private Animator animator;
+    [SerializeField] private string openTrigger = "Open";
+    [Tooltip("Nama state animasi gerbang yang sudah terbuka. Dipakai supaya gerbang langsung terbuka saat scene dimuat ulang. Kosong = lewati.")]
+    [SerializeField] private string openStateName = "";
+
+    [Header("Layar bergetar")]
+    [SerializeField] private float shakeMagnitude = 0.12f;
+    [SerializeField] private float shakeSeconds = 2.2f;
+
+    [Header("Objek yang berubah saat gerbang terbuka (opsional)")]
+    [Tooltip("Dinyalakan setelah gerbang terbuka, dimatikan selama tertutup. Contoh: Edge_ToDistrik1.")]
+    [SerializeField] private GameObject[] enableOnOpen;
+    [Tooltip("Dimatikan setelah gerbang terbuka, menyala selama tertutup. Contoh: tembok penghalang.")]
+    [SerializeField] private GameObject[] disableOnOpen;
+
+    [Header("Event")]
+    [Tooltip("Dipanggil saat mulai terbuka. Cocok untuk suara gerbang.")]
+    [SerializeField] private UnityEvent onOpening;
+    [SerializeField] private UnityEvent onOpened;
+
+    private Vector3 closedPos;
+    private bool isOpen;
+    private bool opening;
+
+    private void Awake()
+    {
+        if (gate != null) closedPos = gate.position;
+    }
+
+    private void Start()
+    {
+        bool opened = ProgressFlags.Has(progressKey);
+        Debug.Log("[Gate] Start: " + progressKey + " = " + opened);
+
+        if (opened) OpenInstantly();
+        else ApplyObjects(false);
+    }
+
+    /// <summary>Hubungkan ke event On Gate Open pada Captcha Sequence.</summary>
+    public void Open()
+    {
+        if (isOpen || opening) return;
+        StartCoroutine(OpenRoutine());
+    }
+
+    private IEnumerator OpenRoutine()
+    {
+        opening = true;
+        onOpening.Invoke();
+
+        if (animator != null && !string.IsNullOrEmpty(openTrigger))
+            animator.SetTrigger(openTrigger);
+
+        CameraShake.Shake(shakeSeconds, shakeMagnitude);
+
+        float duration = Mathf.Max(0.01f, openSeconds);
+
+        if (gate != null)
+        {
+            Vector3 start = closedPos;
+            Vector3 end = closedPos + openOffset;
+            float t = 0f;
+
+            while (t < duration)
+            {
+                t += Time.unscaledDeltaTime;
+                gate.position = Vector3.LerpUnclamped(start, end, curve.Evaluate(Mathf.Clamp01(t / duration)));
+                yield return null;
+            }
+
+            gate.position = end;
+        }
+        else
+        {
+            yield return new WaitForSecondsRealtime(duration);
+        }
+
+        isOpen = true;
+        opening = false;
+        ApplyObjects(true);
+        onOpened.Invoke();
+    }
+
+    private void OpenInstantly()
+    {
+        if (gate != null) gate.position = closedPos + openOffset;
+
+        if (animator != null && !string.IsNullOrEmpty(openStateName))
+            animator.Play(openStateName, 0, 1f);
+
+        isOpen = true;
+        ApplyObjects(true);
+    }
+
+    private void ApplyObjects(bool opened)
+    {
+        if (enableOnOpen != null)
+            foreach (var go in enableOnOpen)
+                if (go != null) go.SetActive(opened);
+
+        if (disableOnOpen != null)
+            foreach (var go in disableOnOpen)
+                if (go != null) go.SetActive(!opened);
+    }
+}
