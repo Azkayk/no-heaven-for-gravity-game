@@ -1,0 +1,62 @@
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+using TMPro;
+
+public class CheckpointEntryUI : MonoBehaviour, IPointerEnterHandler
+{
+    [SerializeField] private TMP_Text regionText;
+    [SerializeField] private TMP_Text dateTimeText;
+    [SerializeField] private Button entryButton;
+    [SerializeField] private CanvasGroup highlightOverlay; // background putih per baris
+
+    [Header("Highlight")]
+    [SerializeField] private float dimAlpha = 0f;
+    [SerializeField] private float selectedHighlightAlpha = 0.3f;
+
+    private int slotIndex;
+    private int checkpointIndex;
+    private System.Action<int> onHovered;
+
+    public void Setup(int slotIndex, int checkpointIndex, CheckpointData data, System.Action<int> onHovered)
+    {
+        this.slotIndex = slotIndex;
+        this.checkpointIndex = checkpointIndex;
+        this.onHovered = onHovered;
+
+        regionText.text = data.regionName;
+
+        System.DateTime dt;
+        if (System.DateTime.TryParse(data.savedAtIso, out dt))
+        {
+            dateTimeText.text = dt.ToString("yyyy/MM/dd - HH:mm");
+        }
+        else
+        {
+            dateTimeText.text = data.savedAtIso;
+        }
+
+        entryButton.onClick.RemoveAllListeners();
+        entryButton.onClick.AddListener(OnClicked);
+
+        SetHighlighted(false);
+    }
+
+    public void SetHighlighted(bool isSelected)
+    {
+        if (highlightOverlay != null)
+        {
+            highlightOverlay.alpha = isSelected ? selectedHighlightAlpha : dimAlpha;
+        }
+    }
+
+    public void OnPointerEnter(PointerEventData eventData)
+    {
+        onHovered?.Invoke(checkpointIndex);
+    }
+
+    void OnClicked()
+    {
+        SelectProfileManager.Instance.OnCheckpointEntryClicked(slotIndex, checkpointIndex);
+    }
+}
