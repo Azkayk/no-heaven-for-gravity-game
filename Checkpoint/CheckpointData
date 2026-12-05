@@ -1,0 +1,16 @@
+using System;
+
+[Serializable]
+public class CheckpointData
+{
+    public string checkpointId;      // ID unik bangku/titik checkpoint di scene (misal "Bench_Distrik1_01")
+    public string regionName;        // Nama wilayah, misal "Distrik1"
+    public string sceneName;         // Nama scene Unity buat di-load ulang
+    public string savedAtIso;        // Tanggal+jam checkpoint disimpan (format ISO 8601)
+    public float playtimeAtCheckpoint; // Total playtime (detik) pas checkpoint ini dibuat
+
+    public float posX, posY;         // Posisi player pas checkpoint
+
+    // TODO nanti: HP, stamina, item, dll bakal ditambah di sini
+    // pas masing-masing sistem (PlayerHealth, Inventory) siap disambungkan
+}
