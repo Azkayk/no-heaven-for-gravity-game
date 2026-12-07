@@ -1,0 +1,122 @@
+using System.Collections;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+public class CheckpointNotice : MonoBehaviour
+{
+    private static CheckpointNotice instance;
+    private RectTransform box;
+    private CanvasGroup group;
+    private TextMeshProUGUI title;
+    private TextMeshProUGUI sub;
+    private Coroutine routine;
+
+    private static readonly Vector2 FinalPos = new Vector2(-60f, -60f); // jarak dari pojok kanan atas
+
+    /// <summary>Tampilkan notif: geser dari kiri ke posisi akhir sambil fade in, tahan, lalu fade out.</summary>
+    public static void Show(string heading = "CHECKPOINT SAVED", string detail = "", float hold = 2.5f)
+    {
+        if (instance == null) Create();
+        instance.Play(heading, detail, hold);
+    }
+
+    private static void Create()
+    {
+        var root = new GameObject("CheckpointNotice", typeof(Canvas), typeof(CanvasScaler), typeof(CanvasGroup));
+        DontDestroyOnLoad(root);
+
+        var canvas = root.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 350;
+
+        var scaler = root.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920, 1080);
+
+        var g = root.GetComponent<CanvasGroup>();
+        g.alpha = 0f; g.blocksRaycasts = false; g.interactable = false;
+
+        var boxGo = new GameObject("Box", typeof(RectTransform), typeof(Image));
+        boxGo.transform.SetParent(root.transform, false);
+        var img = boxGo.GetComponent<Image>();
+        img.color = new Color(0f, 0.35f, 0.45f, 0.8f);
+        img.raycastTarget = false;
+        var br = (RectTransform)boxGo.transform;
+        br.anchorMin = br.anchorMax = br.pivot = new Vector2(1f, 1f);
+        br.sizeDelta = new Vector2(560, 110);
+        br.anchoredPosition = FinalPos;
+
+        // Garis aksen di kiri
+        var bar = new GameObject("Accent", typeof(RectTransform), typeof(Image));
+        bar.transform.SetParent(boxGo.transform, false);
+        bar.GetComponent<Image>().color = new Color(0.3f, 0.95f, 1f, 1f);
+        bar.GetComponent<Image>().raycastTarget = false;
+        var ar = (RectTransform)bar.transform;
+        ar.anchorMin = new Vector2(0, 0); ar.anchorMax = new Vector2(0, 1);
+        ar.pivot = new Vector2(0, 0.5f);
+        ar.sizeDelta = new Vector2(8, 0);
+        ar.anchoredPosition = Vector2.zero;
+
+        var t1 = MakeText(boxGo.transform, "Title", 38, new Vector2(0, 14), FontStyles.Bold, new Color(0.8f, 0.97f, 1f));
+        var t2 = MakeText(boxGo.transform, "Sub", 26, new Vector2(0, -28), FontStyles.Normal, new Color(0.6f, 0.9f, 1f));
+
+        instance = root.AddComponent<CheckpointNotice>();
+        instance.box = br; instance.group = g; instance.title = t1; instance.sub = t2;
+    }
+
+    private static TextMeshProUGUI MakeText(Transform parent, string n, float size, Vector2 pos, FontStyles style, Color c)
+    {
+        var go = new GameObject(n, typeof(RectTransform), typeof(TextMeshProUGUI));
+        go.transform.SetParent(parent, false);
+        var t = go.GetComponent<TextMeshProUGUI>();
+        t.fontSize = size; t.fontStyle = style; t.color = c;
+        t.alignment = TextAlignmentOptions.Center;
+        t.raycastTarget = false;
+        var r = (RectTransform)go.transform;
+        r.anchorMin = r.anchorMax = r.pivot = new Vector2(0.5f, 0.5f);
+        r.sizeDelta = new Vector2(500, 50);
+        r.anchoredPosition = pos;
+        return t;
+    }
+
+    private void Play(string heading, string detail, float hold)
+    {
+        title.text = heading;
+        sub.text = detail;
+        sub.gameObject.SetActive(!string.IsNullOrEmpty(detail));
+        if (routine != null) StopCoroutine(routine);
+        routine = StartCoroutine(Run(hold));
+    }
+
+    private IEnumerator Run(float hold)
+    {
+        const float slideDistance = 220f, inTime = 0.45f, outTime = 0.4f;
+
+        // Masuk: geser dari kiri ke kanan + fade in
+        float t = 0f;
+        while (t < inTime)
+        {
+            t += Time.unscaledDeltaTime;
+            float k = 1f - Mathf.Pow(1f - Mathf.Clamp01(t / inTime), 3f);
+            box.anchoredPosition = FinalPos + new Vector2(-slideDistance * (1f - k), 0f);
+            group.alpha = k;
+            yield return null;
+        }
+        box.anchoredPosition = FinalPos;
+        group.alpha = 1f;
+
+        yield return new WaitForSecondsRealtime(hold);
+
+        // Keluar: fade out
+        t = 0f;
+        while (t < outTime)
+        {
+            t += Time.unscaledDeltaTime;
+            group.alpha = 1f - Mathf.Clamp01(t / outTime);
+            yield return null;
+        }
+        group.alpha = 0f;
+        routine = null;
+    }
+}
