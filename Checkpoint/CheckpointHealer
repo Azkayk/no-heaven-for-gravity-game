@@ -1,0 +1,15 @@
+using UnityEngine;
+
+public class CheckpointHealer : MonoBehaviour
+{
+    /// <summary>Dipanggil dari event On Interact milik bench.</summary>
+    public void HealPlayer()
+    {
+        PlayerHealth player = FindFirstObjectByType<PlayerHealth>();
+        if (player == null) return;
+
+        player.FullHeal();
+        Debug.Log("[Checkpoint] Darah player dipulihkan penuh.");
+        CheckpointNotice.Show("CHECKPOINT SAVED", "HP Restored");
+    }
+}
