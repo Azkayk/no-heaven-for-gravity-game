@@ -1,0 +1,13 @@
+using UnityEngine;
+
+public class CheckpointSpawnApplier : MonoBehaviour
+{
+    void Start()
+    {
+        if (SaveManager.Instance != null && SaveManager.Instance.PendingSpawnPosition.HasValue)
+        {
+            transform.position = SaveManager.Instance.PendingSpawnPosition.Value;
+            SaveManager.Instance.ClearPendingSpawn();
+        }
+    }
+}
