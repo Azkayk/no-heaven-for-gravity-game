@@ -1,0 +1,31 @@
+using System;
+using System.Collections.Generic;
+
+[Serializable]
+public class SlotStoreEntry
+{
+    public string key;
+    public string value;
+}
+
+[Serializable]
+public class PlayerSaveData
+{
+    public string saveTitle;
+    public string lastRegionImageKey;
+    public float totalPlaytime;
+    public string lastSavedIso;
+
+    public bool manuallySaved;   // true kalau player pernah Save and Quit lewat ESC
+
+    public List<CheckpointData> checkpoints = new List<CheckpointData>();
+
+    // Semua progres per-slot (popup, level, wallet, dll)
+    public List<SlotStoreEntry> store = new List<SlotStoreEntry>();
+
+    public bool IsEmpty =>
+        (checkpoints == null || checkpoints.Count == 0) && !manuallySaved;
+
+    public CheckpointData LatestCheckpoint =>
+        (checkpoints != null && checkpoints.Count > 0) ? checkpoints[checkpoints.Count - 1] : null;
+}
