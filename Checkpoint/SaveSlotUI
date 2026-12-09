@@ -1,0 +1,232 @@
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+using TMPro;
+
+public class SaveSlotUI : MonoBehaviour, IPointerEnterHandler
+{
+    [Header("Slot Config")]
+    [SerializeField] private int slotIndex;
+
+    [Header("Card - Profile View")]
+    [SerializeField] private GameObject emptyCard; // "record img (empty)_X_UI"
+    [SerializeField] private Image regionImage;
+    [SerializeField] private TMP_Text titleText;
+    [SerializeField] private TMP_Text playtimeText;
+    [SerializeField] private GameObject newGameLabel;
+    [SerializeField] private GameObject filledSlotContent;
+
+    [Header("Record Strip Color")]
+    [SerializeField] private Image recordStripImage;   // Image "record (empty)_0_UI"
+    [SerializeField] private Sprite emptySprite;       // versi merah (record (empty)_X)
+    [SerializeField] private Sprite filledSprite;      // versi biru (record (checked)_X)
+
+    [Header("Card - Buttons")]
+    [SerializeField] private Button slotButton;
+    [SerializeField] private Button restartButton;
+    [SerializeField] private Button deleteButton;
+
+    [Header("Card - Selected Highlight")]
+    [SerializeField] private CanvasGroup highlightOverlay;
+    [SerializeField] private CanvasGroup checkpointListHighlightOverlay;
+    [SerializeField] private float dimAlpha = 0.5f;
+    [SerializeField] private float normalAlpha = 1f;
+    [SerializeField] private float selectedHighlightAlpha = 0.3f;
+
+    [Header("Checkpoint List View")]
+    [SerializeField] private GameObject checkpointListContainer;
+    [SerializeField] private Transform checkpointEntryParent;
+    [SerializeField] private GameObject checkpointEntryPrefab;
+    [SerializeField] private Button checkpointListBackButton;
+
+    [Header("Delete Confirm View")]
+    [SerializeField] private GameObject deleteConfirmContainer; // "Clear Profile?" + Yes/No
+
+    private CanvasGroup cardCanvasGroup;
+    private PlayerSaveData cachedData;
+    private System.Collections.Generic.List<CheckpointEntryUI> spawnedEntries = new System.Collections.Generic.List<CheckpointEntryUI>();
+    private int highlightedCheckpointIndex = -1;
+
+    void Awake()
+    {
+        cardCanvasGroup = GetComponent<CanvasGroup>();
+        if (cardCanvasGroup == null) cardCanvasGroup = gameObject.AddComponent<CanvasGroup>();
+
+        slotButton.onClick.AddListener(OnSlotClicked);
+        if (restartButton != null) restartButton.onClick.AddListener(OnRestartClicked);
+        if (deleteButton != null) deleteButton.onClick.AddListener(OnDeleteClicked);
+        if (checkpointListBackButton != null) checkpointListBackButton.onClick.AddListener(ShowNormalView);
+
+        if (checkpointListContainer != null) checkpointListContainer.SetActive(false);
+        if (deleteConfirmContainer != null) deleteConfirmContainer.SetActive(false);
+
+        cardCanvasGroup.alpha = dimAlpha;
+        highlightOverlay.alpha = 0f;
+        if (checkpointListHighlightOverlay != null) checkpointListHighlightOverlay.alpha = 0f;
+    }
+
+    public void Populate(PlayerSaveData data)
+    {
+        cachedData = data;
+        ShowNormalView();
+
+        bool isEmpty = data == null || data.IsEmpty;
+        if (recordStripImage != null)
+        {
+            Sprite target = isEmpty ? emptySprite : filledSprite;
+            if (target != null) recordStripImage.sprite = target;
+        }
+        if (restartButton != null) restartButton.gameObject.SetActive(!isEmpty);
+        if (deleteButton != null) deleteButton.gameObject.SetActive(!isEmpty);
+
+        if (!isEmpty)
+        {
+            titleText.text = data.saveTitle;
+            playtimeText.text = FormatPlaytime(data.totalPlaytime);
+
+            Sprite sprite = Resources.Load<Sprite>("RegionImages/" + data.lastRegionImageKey);
+            if (sprite != null) regionImage.sprite = sprite;
+        }
+        else
+        {
+            titleText.text = "";
+            playtimeText.text = "";
+        }
+    }
+
+    // Balik ke tampilan kartu normal (profile card / New Game) - dipake buat nutup SEMUA tampilan khusus
+    public void ShowNormalView()
+    {
+        bool isEmpty = cachedData == null || cachedData.IsEmpty;
+
+        if (emptyCard != null) emptyCard.SetActive(isEmpty);
+        if (checkpointListContainer != null) checkpointListContainer.SetActive(false);
+        if (deleteConfirmContainer != null) deleteConfirmContainer.SetActive(false);
+        if (filledSlotContent != null) filledSlotContent.SetActive(!isEmpty);
+        if (newGameLabel != null) newGameLabel.SetActive(isEmpty);
+        if (slotButton != null) slotButton.interactable = true;
+        if (restartButton != null) restartButton.gameObject.SetActive(!isEmpty);
+        if (deleteButton != null) deleteButton.gameObject.SetActive(!isEmpty);
+
+        if (SelectProfileManager.Instance != null)
+        {
+            SelectProfileManager.Instance.NotifySpecialViewClosed(slotIndex);
+        }
+    }
+
+    public void ShowCheckpointList()
+    {
+        if (cachedData == null) return;
+
+        if (filledSlotContent != null) filledSlotContent.SetActive(false);
+        if (newGameLabel != null) newGameLabel.SetActive(false);
+        if (slotButton != null) slotButton.interactable = false;
+        if (restartButton != null) restartButton.gameObject.SetActive(false);
+        if (deleteButton != null) deleteButton.gameObject.SetActive(false);
+        if (deleteConfirmContainer != null) deleteConfirmContainer.SetActive(false);
+        if (checkpointListContainer != null) checkpointListContainer.SetActive(true);
+
+        RebuildCheckpointEntries();
+
+        if (SelectProfileManager.Instance != null)
+        {
+            SelectProfileManager.Instance.NotifySpecialViewOpened(slotIndex);
+        }
+    }
+
+    // Ganti dari sistem popup global -> berubah di tempat, sama pola kayak checkpoint list
+    public void ShowDeleteConfirm()
+    {
+        if (cachedData == null) return;
+
+        if (filledSlotContent != null) filledSlotContent.SetActive(false);
+        if (newGameLabel != null) newGameLabel.SetActive(false);
+        if (slotButton != null) slotButton.interactable = false;
+        if (restartButton != null) restartButton.gameObject.SetActive(false);
+        if (deleteButton != null) deleteButton.gameObject.SetActive(false);
+        if (checkpointListContainer != null) checkpointListContainer.SetActive(false);
+        if (deleteConfirmContainer != null) deleteConfirmContainer.SetActive(true);
+
+        if (SelectProfileManager.Instance != null)
+        {
+            SelectProfileManager.Instance.NotifySpecialViewOpened(slotIndex);
+        }
+    }
+
+    // Hubungkan tombol "Yes" di deleteConfirmContainer ke method ini
+    public void OnConfirmDeleteYes()
+    {
+        SelectProfileManager.Instance.ConfirmDeleteSlot(slotIndex);
+    }
+
+    void RebuildCheckpointEntries()
+    {
+        foreach (Transform child in checkpointEntryParent)
+        {
+            Destroy(child.gameObject);
+        }
+        spawnedEntries.Clear();
+        highlightedCheckpointIndex = -1;
+
+        for (int i = 0; i < cachedData.checkpoints.Count; i++)
+        {
+            GameObject entryObj = Instantiate(checkpointEntryPrefab, checkpointEntryParent);
+            CheckpointEntryUI entryUI = entryObj.GetComponent<CheckpointEntryUI>();
+            entryUI.Setup(slotIndex, i, cachedData.checkpoints[i], OnEntryHovered);
+            spawnedEntries.Add(entryUI);
+        }
+    }
+
+    void OnEntryHovered(int checkpointIndex)
+    {
+        if (highlightedCheckpointIndex == checkpointIndex) return;
+        highlightedCheckpointIndex = checkpointIndex;
+
+        for (int i = 0; i < spawnedEntries.Count; i++)
+        {
+            spawnedEntries[i].SetHighlighted(i == checkpointIndex);
+        }
+    }
+
+    public void SetHighlightState(bool isSelected)
+    {
+        cardCanvasGroup.alpha = isSelected ? normalAlpha : dimAlpha;
+        highlightOverlay.alpha = isSelected ? selectedHighlightAlpha : 0f;
+
+        if (checkpointListHighlightOverlay != null)
+        {
+            checkpointListHighlightOverlay.alpha = isSelected ? selectedHighlightAlpha : 0f;
+        }
+    }
+
+    string FormatPlaytime(float seconds)
+    {
+        int totalMinutes = Mathf.FloorToInt(seconds / 60f);
+        int hours = totalMinutes / 60;
+        int minutes = totalMinutes % 60;
+        return hours > 0 ? hours + "H " + minutes + "M" : minutes + "M";
+    }
+
+    public void OnPointerEnter(PointerEventData eventData)
+    {
+        if (SelectProfileManager.Instance != null)
+        {
+            SelectProfileManager.Instance.SetHighlightedSlot(slotIndex);
+        }
+    }
+
+    void OnSlotClicked()
+    {
+        SelectProfileManager.Instance.OnSlotChosen(slotIndex, cachedData);
+    }
+
+    void OnRestartClicked()
+    {
+        ShowCheckpointList();
+    }
+
+    void OnDeleteClicked()
+    {
+        ShowDeleteConfirm();
+    }
+}
