@@ -1,0 +1,237 @@
+using System;
+using System.IO;
+using UnityEngine;
+
+public class SaveManager : MonoBehaviour
+{
+    public static SaveManager Instance { get; private set; }
+
+    public const int MaxSlots = 3;
+
+    private PlayerSaveData[] cachedSlots = new PlayerSaveData[MaxSlots];
+    public int CurrentSlotIndex { get; private set; } = -1;
+
+    // --- Playtime tracking ---
+    private float playtimeBaseline;
+    private float baselineTimestamp;
+
+    void Awake()
+    {
+        if (Instance != null && Instance != this)
+        {
+            Destroy(gameObject);
+            return;
+        }
+        Instance = this;
+        DontDestroyOnLoad(gameObject);
+        LoadAllSlotsIntoCache();
+    }
+
+    string GetSlotPath(int slotIndex)
+    {
+        return Path.Combine(Application.persistentDataPath, $"save_slot_{slotIndex}.json");
+    }
+
+    void LoadAllSlotsIntoCache()
+    {
+        for (int i = 0; i < MaxSlots; i++)
+        {
+            cachedSlots[i] = LoadSlotFromDisk(i);
+        }
+    }
+
+    PlayerSaveData LoadSlotFromDisk(int slotIndex)
+    {
+        string path = GetSlotPath(slotIndex);
+        if (!File.Exists(path)) return null;
+
+        try
+        {
+            string json = File.ReadAllText(path);
+            var data = JsonUtility.FromJson<PlayerSaveData>(json);
+
+            // File hantu (belum ada checkpoint) -> anggap slot kosong
+            if (data == null || data.IsEmpty)
+            {
+                File.Delete(path);
+                return null;
+            }
+            return data;
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"Gagal baca save slot {slotIndex}: {e.Message}");
+            return null;
+        }
+    }
+
+    public PlayerSaveData GetSlot(int slotIndex)
+    {
+        if (slotIndex < 0 || slotIndex >= MaxSlots) return null;
+        return cachedSlots[slotIndex];
+    }
+
+    public void SelectSlot(int slotIndex)
+    {
+        CurrentSlotIndex = slotIndex;
+        ResetProgressCaches();
+        ResetPlaytimeBaseline();
+    }
+
+    public PlayerSaveData GetCurrentSlotData()
+    {
+        if (CurrentSlotIndex < 0 || CurrentSlotIndex >= MaxSlots) return null;
+        return cachedSlots[CurrentSlotIndex];
+    }
+
+    // Kosongkan semua cache static supaya data slot lama nggak kebawa ke slot lain
+    void ResetProgressCaches()
+    {
+        SlotStore.ClearSession();
+        ArchiveManager.ResetCache();
+        ProgressFlags.ResetCache();
+
+        if (CurrencyManager.Instance != null) CurrencyManager.Instance.ResetAll();
+        if (PerkInventory.Instance != null) PerkInventory.Instance.ResetAll();
+    }
+
+    void ResetPlaytimeBaseline()
+    {
+        var data = GetCurrentSlotData();
+        playtimeBaseline = data != null ? data.totalPlaytime : 0f;
+        baselineTimestamp = Time.time;
+    }
+
+    public float GetCurrentPlaytime()
+    {
+        return playtimeBaseline + (Time.time - baselineTimestamp);
+    }
+
+    // Slot baru dibuat di memori saja. File baru ditulis saat checkpoint pertama.
+    public void CreateNewGame(int slotIndex)
+    {
+        cachedSlots[slotIndex] = new PlayerSaveData
+        {
+            saveTitle = "New Game",
+            totalPlaytime = 0f,
+            lastSavedIso = DateTime.Now.ToString("o"),
+            checkpoints = new System.Collections.Generic.List<CheckpointData>()
+        };
+        SelectSlot(slotIndex);
+    }
+
+    public void AppendCheckpoint(CheckpointData checkpoint)
+    {
+        if (CurrentSlotIndex < 0)
+        {
+            Debug.LogWarning("AppendCheckpoint dibatalkan: belum ada slot yang dipilih.");
+            return;
+        }
+        var data = cachedSlots[CurrentSlotIndex];
+        if (data == null)
+        {
+            Debug.LogWarning("AppendCheckpoint dibatalkan: slot " + CurrentSlotIndex + " kosong.");
+            return;
+        }
+        if (data.checkpoints == null) data.checkpoints = new System.Collections.Generic.List<CheckpointData>();
+        data.checkpoints.Add(checkpoint);
+        data.saveTitle = checkpoint.regionName;
+        data.lastRegionImageKey = checkpoint.regionName;
+        data.totalPlaytime = checkpoint.playtimeAtCheckpoint;
+        data.lastSavedIso = checkpoint.savedAtIso;
+
+        WriteSlotToDisk(CurrentSlotIndex);
+        ResetPlaytimeBaseline();
+    }
+
+    public void RevertToCheckpoint(int checkpointIndex)
+    {
+        if (CurrentSlotIndex < 0) return;
+
+        var data = cachedSlots[CurrentSlotIndex];
+        if (data == null) return;
+        data.checkpoints.RemoveRange(checkpointIndex + 1, data.checkpoints.Count - checkpointIndex - 1);
+
+        var latest = data.LatestCheckpoint;
+        if (latest != null)
+        {
+            data.saveTitle = latest.regionName;
+            data.lastRegionImageKey = latest.regionName;
+            data.totalPlaytime = latest.playtimeAtCheckpoint;
+            data.lastSavedIso = latest.savedAtIso;
+        }
+
+        WriteSlotToDisk(CurrentSlotIndex);
+        ResetPlaytimeBaseline();
+    }
+
+    public void DeleteSlot(int slotIndex)
+    {
+        if (slotIndex < 0 || slotIndex >= MaxSlots) return;
+
+        cachedSlots[slotIndex] = null;
+        string path = GetSlotPath(slotIndex);
+        if (File.Exists(path)) File.Delete(path);
+
+        if (CurrentSlotIndex == slotIndex)
+        {
+            CurrentSlotIndex = -1;
+            ClearPendingSpawn();
+        }
+        ResetProgressCaches();
+    }
+
+    public void DeleteAllSlots()
+    {
+        for (int i = 0; i < MaxSlots; i++) DeleteSlot(i);
+    }
+
+    // Dipanggil SlotStore tiap ada perubahan progres. Slot yang belum punya checkpoint
+    // tidak ditulis ke disk (perubahannya ikut tertulis saat checkpoint pertama).
+    public void SaveCurrentSlot()
+    {
+        var data = GetCurrentSlotData();
+        if (data == null || data.IsEmpty) return;
+        WriteSlotToDisk(CurrentSlotIndex);
+    }
+
+    // Dipanggil tombol YES di "Save and Quit?" (menu ESC). Bisa dipakai walau belum ada checkpoint.
+    public void SaveCurrentProgress()
+    {
+        var data = GetCurrentSlotData();
+        if (data == null) return;
+
+        data.manuallySaved = true;
+        data.totalPlaytime = GetCurrentPlaytime();
+        data.lastSavedIso = DateTime.Now.ToString("o");
+
+        WriteSlotToDisk(CurrentSlotIndex);
+        ResetPlaytimeBaseline();
+    }
+
+    // TODO: sambungkan ke sistem inventory pas udah ada.
+    public void QuickSaveItems()
+    {
+        if (CurrentSlotIndex < 0) return;
+        Debug.Log("Quick-save item dipanggil — nunggu sistem inventory buat isi datanya.");
+    }
+
+    // --- Pending spawn position ---
+    public Vector2? PendingSpawnPosition { get; private set; }
+
+    public void SetPendingSpawn(float x, float y)
+    {
+        PendingSpawnPosition = new Vector2(x, y);
+    }
+
+    public void ClearPendingSpawn()
+    {
+        PendingSpawnPosition = null;
+    }
+
+    void WriteSlotToDisk(int slotIndex)
+    {
+        string json = JsonUtility.ToJson(cachedSlots[slotIndex], true);
+        File.WriteAllText(GetSlotPath(slotIndex), json);
+    }
+}
