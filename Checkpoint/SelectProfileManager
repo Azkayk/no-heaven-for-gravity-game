@@ -1,0 +1,180 @@
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+public class SelectProfileManager : MonoBehaviour
+{
+    public static SelectProfileManager Instance { get; private set; }
+
+    [SerializeField] private SaveSlotUI[] slotUIs = new SaveSlotUI[4];
+    [SerializeField] private string firstGameplaySceneName = "OutsideGate";
+    [SerializeField] private IntroCutscene introCutscene;
+
+    [Header("Delete Confirmation")]
+    [SerializeField] private GameObject deleteConfirmPanel;
+
+    [Header("Return To Checkpoint Confirmation")]
+    [SerializeField] private GameObject returnToCheckpointConfirmPanel;
+
+    private int pendingDeleteSlotIndex = -1;
+    private int pendingReturnSlotIndex = -1;
+    private int pendingReturnCheckpointIndex = -1;
+    private int highlightedSlotIndex = -1;
+
+    // Dipanggil tiap SaveSlotUI pas cursor masuk ke slot itu
+    public void SetHighlightedSlot(int slotIndex)
+    {
+        if (highlightedSlotIndex == slotIndex) return;
+
+        highlightedSlotIndex = slotIndex;
+        for (int i = 0; i < slotUIs.Length; i++)
+        {
+            if (slotUIs[i] != null) slotUIs[i].SetHighlightState(i == slotIndex);
+        }
+    }
+
+    private int openSpecialViewSlotIndex = -1;
+
+    public void NotifySpecialViewOpened(int slotIndex)
+    {
+        if (openSpecialViewSlotIndex >= 0 && openSpecialViewSlotIndex != slotIndex)
+        {
+            slotUIs[openSpecialViewSlotIndex].ShowNormalView();
+        }
+        openSpecialViewSlotIndex = slotIndex;
+    }
+
+    public void NotifySpecialViewClosed(int slotIndex)
+    {
+        if (openSpecialViewSlotIndex == slotIndex)
+        {
+            openSpecialViewSlotIndex = -1;
+        }
+    }
+
+    // Dipanggil SaveSlotUI.OnConfirmDeleteYes()
+    public void ConfirmDeleteSlot(int slotIndex)
+    {
+        SaveManager.Instance.DeleteSlot(slotIndex);
+        slotUIs[slotIndex].Populate(null);
+    }
+
+    void Awake()
+    {
+        Instance = this;
+        if (deleteConfirmPanel != null) deleteConfirmPanel.SetActive(false);
+        if (returnToCheckpointConfirmPanel != null) returnToCheckpointConfirmPanel.SetActive(false);
+    }
+
+    void Start()
+    {
+        RefreshAllSlots();
+        SetHighlightedSlot(0); // slot pertama nyala default
+    }
+
+    void RefreshAllSlots()
+    {
+        for (int i = 0; i < slotUIs.Length; i++)
+        {
+            slotUIs[i].Populate(SaveManager.Instance.GetSlot(i));
+        }
+    }
+
+    public void OnSlotChosen(int slotIndex, PlayerSaveData data)
+    {
+        SaveManager.Instance.SelectSlot(slotIndex);
+
+        if (data == null || data.IsEmpty)
+        {
+            SaveManager.Instance.CreateNewGame(slotIndex);
+
+            // SEBELUMNYA: SceneManager.LoadScene(firstGameplaySceneName);
+            if (introCutscene != null) introCutscene.Play();
+            else SceneManager.LoadScene(firstGameplaySceneName); // fallback kalau lupa drag
+        }
+        else
+        {
+            // bagian ini TIDAK diubah
+            var latest = data.LatestCheckpoint;
+            if (latest != null)
+            {
+                SaveManager.Instance.SetPendingSpawn(latest.posX, latest.posY);
+                SceneManager.LoadScene(latest.sceneName);
+            }
+            else
+            {
+                SceneManager.LoadScene(firstGameplaySceneName);
+            }
+        }
+    }
+
+    public void OnCheckpointEntryClicked(int slotIndex, int checkpointIndex)
+    {
+        pendingReturnSlotIndex = slotIndex;
+        pendingReturnCheckpointIndex = checkpointIndex;
+        if (returnToCheckpointConfirmPanel != null) returnToCheckpointConfirmPanel.SetActive(true);
+    }
+
+    // Hubungkan ke tombol "CONTINUE" di returnToCheckpointConfirmPanel
+    public void OnReturnToCheckpointContinue()
+    {
+        if (pendingReturnSlotIndex < 0) return;
+
+        SaveManager.Instance.SelectSlot(pendingReturnSlotIndex);
+        SaveManager.Instance.RevertToCheckpoint(pendingReturnCheckpointIndex);
+
+        var data = SaveManager.Instance.GetSlot(pendingReturnSlotIndex);
+        var checkpoint = data.LatestCheckpoint;
+
+        if (returnToCheckpointConfirmPanel != null) returnToCheckpointConfirmPanel.SetActive(false);
+        pendingReturnSlotIndex = -1;
+        pendingReturnCheckpointIndex = -1;
+
+        if (checkpoint != null)
+        {
+            SaveManager.Instance.SetPendingSpawn(checkpoint.posX, checkpoint.posY);
+            SceneManager.LoadScene(checkpoint.sceneName);
+        }
+    }
+
+    // Hubungkan ke tombol "CANCEL" di returnToCheckpointConfirmPanel
+    public void OnReturnToCheckpointCancel()
+    {
+        pendingReturnSlotIndex = -1;
+        pendingReturnCheckpointIndex = -1;
+        if (returnToCheckpointConfirmPanel != null) returnToCheckpointConfirmPanel.SetActive(false);
+    }
+
+    public void OnDeleteClicked(int slotIndex)
+    {
+        pendingDeleteSlotIndex = slotIndex;
+        if (deleteConfirmPanel != null) deleteConfirmPanel.SetActive(true);
+    }
+
+    public void OnDeleteConfirmYes()
+    {
+        if (pendingDeleteSlotIndex >= 0)
+        {
+            SaveManager.Instance.DeleteSlot(pendingDeleteSlotIndex);
+            RefreshAllSlots();
+        }
+        pendingDeleteSlotIndex = -1;
+        if (deleteConfirmPanel != null) deleteConfirmPanel.SetActive(false);
+    }
+
+    public void OnDeleteConfirmNo()
+    {
+        pendingDeleteSlotIndex = -1;
+        if (deleteConfirmPanel != null) deleteConfirmPanel.SetActive(false);
+    }
+
+    // Ganti method OnBackClicked yang lama dengan ini
+    public void OnBackClicked()
+    {
+        if (openSpecialViewSlotIndex >= 0)
+        {
+            slotUIs[openSpecialViewSlotIndex].ShowNormalView();
+            return;
+        }
+        SceneManager.LoadScene("MainMenu");
+    }
+}
