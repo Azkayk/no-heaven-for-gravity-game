@@ -1,0 +1,8 @@
+using UnityEngine;
+
+public class SpawnPointWalkOut : MonoBehaviour
+{
+    public Vector2 walkOutDirection = Vector2.right;
+    public float walkOutSpeed = 3f;
+    public float walkOutDuration = 0.35f;
+}
