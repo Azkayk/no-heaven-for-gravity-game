@@ -1,0 +1,78 @@
+using System;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+public class CharacterSlotUI : MonoBehaviour
+{
+    [SerializeField] private Image background;
+    [SerializeField] private Image chibiImage;
+    [SerializeField] private TMP_Text levelText;
+    [SerializeField] private Button button;
+
+    [Header("Background: belum dipilih = putih, dipilih = hitam")]
+    [SerializeField] private Color unselectedColor = Color.white;
+    [SerializeField] private Color selectedColor = Color.black;
+    [Tooltip("Opsional: sprite dari artist. Kalau diisi, warna di atas tidak dipakai.")]
+    [SerializeField] private Sprite unselectedSprite;
+    [SerializeField] private Sprite selectedSprite;
+
+    [Header("Warna teks level")]
+    [SerializeField] private Color levelTextOnUnselected = Color.black;
+    [SerializeField] private Color levelTextOnSelected = Color.white;
+
+    public CharacterData Data { get; private set; }
+
+    private void OnEnable()
+    {
+        CharacterProgress.OnLevelChanged += HandleLevelChanged;
+        if (Data != null) RefreshLevel();
+    }
+
+    private void OnDisable()
+    {
+        CharacterProgress.OnLevelChanged -= HandleLevelChanged;
+    }
+
+    public void Setup(CharacterData data, Action<CharacterSlotUI> onClick)
+    {
+        Data = data;
+
+        chibiImage.sprite = data.chibi;
+        chibiImage.preserveAspect = true;
+        chibiImage.enabled = data.chibi != null;
+
+        button.onClick.RemoveAllListeners();
+        button.onClick.AddListener(() => onClick(this));
+
+        RefreshLevel();
+        SetSelected(false);
+    }
+
+    public void RefreshLevel()
+    {
+        if (Data == null) return;
+        levelText.text = "Lv. " + CharacterProgress.GetLevel(Data.id);
+    }
+
+    public void SetSelected(bool selected)
+    {
+        Sprite sprite = selected ? selectedSprite : unselectedSprite;
+        if (sprite != null)
+        {
+            background.sprite = sprite;
+            background.color = Color.white;
+        }
+        else
+        {
+            background.color = selected ? selectedColor : unselectedColor;
+        }
+
+        levelText.color = selected ? levelTextOnSelected : levelTextOnUnselected;
+    }
+
+    private void HandleLevelChanged(string id, int level)
+    {
+        if (Data != null && Data.id == id) RefreshLevel();
+    }
+}
