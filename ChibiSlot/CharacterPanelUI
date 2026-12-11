@@ -1,0 +1,169 @@
+using System;
+using System.Collections.Generic;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+public class CharacterPanelUI : MonoBehaviour
+{
+    [Header("Daftar karakter")]
+    [SerializeField] private CharacterData[] characters = new CharacterData[] { new CharacterData() };
+
+    [Header("Panel slot")]
+    [SerializeField] private GameObject slotPanel;         // wadah SlotScroll + tombol Level Up
+    [SerializeField] private RectTransform slotContent;    // Content milik SlotScroll > Viewport
+    [SerializeField] private CharacterSlotUI slotPrefab;
+    [SerializeField] private Button levelUpButton;
+    [Tooltip("ON = kalau karakternya cuma satu, langsung terpilih.")]
+    [SerializeField] private bool autoSelectIfSingle = true;
+
+    [Header("Panel Level Up")]
+    [SerializeField] private LevelUpPanel levelUpPanel;
+
+    [Header("Tampilan tombol Level Up (otomatis dicari kalau dikosongkan)")]
+    [SerializeField] private Image levelUpBackground;
+    [SerializeField] private TMP_Text levelUpLabel;
+    [SerializeField] private Color enabledBackground = Color.white;
+    [SerializeField] private Color disabledBackground = new Color(0.17f, 0.17f, 0.17f, 1f);
+    [SerializeField] private Color enabledTextColor = new Color(0.1f, 0.1f, 0.1f, 1f);
+    [SerializeField] private Color disabledTextColor = new Color(0.45f, 0.45f, 0.45f, 1f);
+
+    /// <summary>Dipanggil saat tombol Level Up ditekan.</summary>
+    public event Action<CharacterData> OnLevelUpRequested;
+
+    public CharacterData SelectedCharacter
+    {
+        get { return selected != null ? selected.Data : null; }
+    }
+
+    private readonly List<CharacterSlotUI> slots = new List<CharacterSlotUI>();
+    private CharacterSlotUI selected;
+
+    private void Awake()
+    {
+        if (levelUpBackground == null) levelUpBackground = levelUpButton.GetComponent<Image>();
+        if (levelUpLabel == null) levelUpLabel = levelUpButton.GetComponentInChildren<TMP_Text>();
+
+        // Warna tombol diatur script, jadi transisi bawaan Button dimatikan
+        levelUpButton.transition = Selectable.Transition.None;
+        levelUpButton.onClick.AddListener(OnLevelUpPressed);
+
+        if (levelUpPanel != null) levelUpPanel.OnBackPressed += ShowSlots;
+    }
+
+    private void OnDestroy()
+    {
+        if (levelUpPanel != null) levelUpPanel.OnBackPressed -= ShowSlots;
+    }
+
+    private void OnEnable()
+    {
+        // Pindah ke urutan paling bawah di StatusPage supaya panel ini menerima klik lebih dulu
+        transform.SetAsLastSibling();
+
+        // Tiap kali halaman Status dibuka, mulai dari tampilan slot
+        if (levelUpPanel != null) levelUpPanel.gameObject.SetActive(false);
+        if (slotPanel != null) slotPanel.SetActive(true);
+        BuildSlots();
+    }
+
+    private void ShowSlots()
+    {
+        if (levelUpPanel != null) levelUpPanel.gameObject.SetActive(false);
+        if (slotPanel != null) slotPanel.SetActive(true);
+
+        // Level di slot ikut diperbarui setelah level up
+        foreach (var s in slots)
+        {
+            if (s != null) s.RefreshLevel();
+        }
+    }
+
+    private void BuildSlots()
+    {
+        foreach (var s in slots)
+        {
+            if (s == null) continue;
+            s.gameObject.SetActive(false);
+            Destroy(s.gameObject);
+        }
+        slots.Clear();
+        selected = null;
+
+        if (slotContent == null)
+        {
+            Debug.LogError("[CharacterPanel] Slot Content belum diisi.");
+            return;
+        }
+
+        // Kalau yang terisi bukan Content (misalnya SlotScroll), cari Content yang punya Grid di bawahnya
+        if (slotContent.GetComponent<GridLayoutGroup>() == null)
+        {
+            GridLayoutGroup grid = slotContent.GetComponentInChildren<GridLayoutGroup>(true);
+            if (grid != null)
+            {
+                Debug.LogWarning("[CharacterPanel] Slot Content salah isi ('" + slotContent.name +
+                    "'), otomatis dipindah ke '" + grid.name + "'. Sebaiknya perbaiki di Inspector.");
+                slotContent = (RectTransform)grid.transform;
+            }
+            else
+            {
+                Debug.LogWarning("[CharacterPanel] 'Slot Content' ('" + slotContent.name +
+                    "') tidak punya Grid Layout Group dan tidak ditemukan di bawahnya.");
+            }
+        }
+
+        foreach (var data in characters)
+        {
+            CharacterSlotUI slot = Instantiate(slotPrefab, slotContent);
+            slot.Setup(data, OnSlotClicked);
+            slots.Add(slot);
+        }
+
+        if (autoSelectIfSingle && slots.Count == 1)
+            Select(slots[0]);
+
+        SetLevelUpEnabled(selected != null);
+    }
+
+    private void OnSlotClicked(CharacterSlotUI slot)
+    {
+        Select(slot);
+    }
+
+    private void Select(CharacterSlotUI slot)
+    {
+        if (selected != null) selected.SetSelected(false);
+
+        selected = slot;
+        selected.SetSelected(true);
+        SetLevelUpEnabled(true);
+    }
+
+    private void SetLevelUpEnabled(bool enabled)
+    {
+        levelUpButton.interactable = enabled;
+
+        if (levelUpBackground != null)
+            levelUpBackground.color = enabled ? enabledBackground : disabledBackground;
+
+        if (levelUpLabel != null)
+            levelUpLabel.color = enabled ? enabledTextColor : disabledTextColor;
+    }
+
+    private void OnLevelUpPressed()
+    {
+        if (selected == null) return;
+
+        OnLevelUpRequested?.Invoke(selected.Data);
+
+        if (levelUpPanel == null)
+        {
+            Debug.LogWarning("[CharacterPanel] Level Up Panel belum diisi di Inspector.");
+            return;
+        }
+
+        slotPanel.SetActive(false);
+        levelUpPanel.Open(selected.Data);
+    }
+}
