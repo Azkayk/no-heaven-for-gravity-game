@@ -1,0 +1,24 @@
+using UnityEngine;
+
+/// <summary>
+/// Memutar CreditsSequence otomatis saat scene dimulai, hanya sekali
+/// (diingat lewat PlayerPrefs, seperti Entry Notice dulu).
+/// </summary>
+public class PlayCreditsOnce : MonoBehaviour
+{
+    [SerializeField] private CreditsSequence credits;
+    [SerializeField] private string saveKey = "Seen_OutsideGate_Credits";
+
+    [Tooltip("Centang untuk tes: credits diputar setiap kali scene dimulai.")]
+    [SerializeField] private bool playEveryTime = false;
+
+    private void Start()
+    {
+        if (credits == null) return;
+        if (!playEveryTime && SlotStore.GetInt(saveKey, 0) == 1) return;
+
+        SlotStore.SetInt(saveKey, 1);
+        SlotStore.Save();
+        credits.Play();
+    }
+}
