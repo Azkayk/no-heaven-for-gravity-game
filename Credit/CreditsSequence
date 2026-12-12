@@ -1,0 +1,97 @@
+using System.Collections;
+using TMPro;
+using UnityEngine;
+
+public class CreditsSequence : MonoBehaviour
+{
+    [System.Serializable]
+    public class CreditEntry
+    {
+        [Tooltip("Teks kecil di atas nama, boleh dikosongkan. Contoh: a game by")]
+        public string caption;
+        [Tooltip("Nama atau studio (teks besar)")]
+        public string title;
+    }
+
+    [Header("UI")]
+    [SerializeField] private CanvasGroup group;       // CreditsRoot
+    [SerializeField] private TMP_Text captionText;
+    [SerializeField] private TMP_Text nameText;
+
+    [Header("Isi credits")]
+    [SerializeField] private CreditEntry[] credits;
+
+    [Header("Timing (detik)")]
+    [Tooltip("Jeda setelah Play() dipanggil sebelum credit pertama muncul.")]
+    [SerializeField] private float startDelay = 5f;
+    [SerializeField] private float fadeInDuration = 1f;
+    [SerializeField] private float holdDuration = 3f;
+    [SerializeField] private float fadeOutDuration = 1f;
+    [Tooltip("Jeda antar credit.")]
+    [SerializeField] private float gapBetween = 1.2f;
+
+    [Header("Testing")]
+    [SerializeField] private bool playOnStart = false;
+
+    private bool running;
+
+    private void Awake()
+    {
+        group.alpha = 0f;
+        group.blocksRaycasts = false;
+        group.interactable = false;
+    }
+
+    private void Start()
+    {
+        if (playOnStart) Play();
+    }
+
+    /// <summary>Dipanggil dari event On Closed milik catatan otomatis.</summary>
+    [ContextMenu("Test Play")]
+    public void Play()
+    {
+        if (running) return;
+        running = true;
+        StartCoroutine(Run());
+    }
+
+    private IEnumerator Run()
+    {
+        if (startDelay > 0f)
+            yield return new WaitForSecondsRealtime(startDelay);
+
+        foreach (var c in credits)
+        {
+            bool hasCaption = !string.IsNullOrEmpty(c.caption);
+            captionText.gameObject.SetActive(hasCaption);
+            if (hasCaption) captionText.text = c.caption;
+            nameText.text = c.title;
+
+            yield return Fade(0f, 1f, fadeInDuration);
+            yield return new WaitForSecondsRealtime(holdDuration);
+            yield return Fade(1f, 0f, fadeOutDuration);
+            yield return new WaitForSecondsRealtime(gapBetween);
+        }
+
+        running = false;
+    }
+
+    private IEnumerator Fade(float from, float to, float duration)
+    {
+        if (duration <= 0f)
+        {
+            group.alpha = to;
+            yield break;
+        }
+
+        float t = 0f;
+        while (t < duration)
+        {
+            t += Time.unscaledDeltaTime;
+            group.alpha = Mathf.Lerp(from, to, t / duration);
+            yield return null;
+        }
+        group.alpha = to;
+    }
+}
