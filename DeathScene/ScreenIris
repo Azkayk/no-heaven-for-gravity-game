@@ -1,0 +1,114 @@
+using System.Collections;
+using UnityEngine;
+using UnityEngine.UI;
+
+public class ScreenIris : MonoBehaviour
+{
+    [SerializeField] private Image image;
+    [Tooltip("Kelembutan tepi lingkaran. Kecil (0.005) = tepi tegas ala kartun")]
+    [SerializeField] private float softness = 0.005f;
+
+    private Material mat;
+    private float currentRadius;
+    private Vector2 currentCenter = new Vector2(0.5f, 0.5f);
+
+    private static readonly int CenterId = Shader.PropertyToID("_Center");
+    private static readonly int RadiusId = Shader.PropertyToID("_Radius");
+    private static readonly int SoftId = Shader.PropertyToID("_Softness");
+    private static readonly int AspectId = Shader.PropertyToID("_Aspect");
+
+    public bool IsClosed { get; private set; }
+
+    private float ClosedRadius => -softness - 0.01f; // radius negatif = hitam penuh
+    private float Aspect => (float)Screen.width / Screen.height;
+
+    void Awake()
+    {
+        mat = new Material(image.material); // instance sendiri, material asset gak ikut berubah
+        image.material = mat;
+        ForceOpen();
+    }
+
+    public void ForceOpen()
+    {
+        IsClosed = false;
+        image.enabled = false;
+    }
+
+    /// <summary>Dari layar terbuka penuh, menyempit sampai radius tertentu (lingkaran kecil tersisa).</summary>
+    public IEnumerator ShrinkTo(Transform target, Vector3 offset, float radius, float duration)
+    {
+        UpdateCenter(target, offset);
+        currentRadius = MaxRadius(currentCenter); // mulai dari terbuka penuh
+        IsClosed = false;
+        yield return Animate(target, offset, radius, false, duration);
+    }
+
+    /// <summary>Dari radius sekarang menutup sampai hitam penuh.</summary>
+    public IEnumerator CloseFully(Transform target, Vector3 offset, float duration)
+    {
+        yield return Animate(target, offset, ClosedRadius, false, duration);
+        IsClosed = true;
+    }
+
+    /// <summary>Dari tertutup membuka sampai layar terang penuh.</summary>
+    public IEnumerator Open(Transform target, Vector3 offset, float duration)
+    {
+        yield return Animate(target, offset, 0f, true, duration);
+        ForceOpen();
+    }
+
+    /// <summary>Panggil tiap frame saat menahan lingkaran, supaya pusatnya tetap mengikuti player.</summary>
+    public void Track(Transform target, Vector3 offset)
+    {
+        UpdateCenter(target, offset);
+        Apply(currentRadius);
+    }
+
+    private IEnumerator Animate(Transform target, Vector3 offset, float to, bool toFullOpen, float duration)
+    {
+        image.enabled = true;
+        mat.SetFloat(SoftId, softness);
+
+        float from = currentRadius;
+        float t = 0f;
+        while (t < duration)
+        {
+            t += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+            float k = Mathf.SmoothStep(0f, 1f, t / duration);
+            UpdateCenter(target, offset);
+            float end = toFullOpen ? MaxRadius(currentCenter) : to;
+            Apply(Mathf.Lerp(from, end, k));
+            yield return null;
+        }
+
+        UpdateCenter(target, offset);
+        Apply(toFullOpen ? MaxRadius(currentCenter) : to);
+    }
+
+    private void UpdateCenter(Transform target, Vector3 offset)
+    {
+        Camera cam = Camera.main;
+        if (target != null && cam != null)
+        {
+            Vector3 vp = cam.WorldToViewportPoint(target.position + offset);
+            currentCenter = new Vector2(vp.x, vp.y);
+        }
+    }
+
+    private void Apply(float radius)
+    {
+        currentRadius = radius;
+        mat.SetVector(CenterId, new Vector4(currentCenter.x, currentCenter.y, 0f, 0f));
+        mat.SetFloat(AspectId, Aspect);
+        mat.SetFloat(RadiusId, radius);
+    }
+
+    // Jarak dari pusat ke sudut layar terjauh, supaya "terbuka penuh" menutupi seluruh layar
+    private float MaxRadius(Vector2 c)
+    {
+        float dx = Mathf.Max(c.x, 1f - c.x) * Aspect;
+        float dy = Mathf.Max(c.y, 1f - c.y);
+        return Mathf.Sqrt(dx * dx + dy * dy) + softness;
+    }
+}
