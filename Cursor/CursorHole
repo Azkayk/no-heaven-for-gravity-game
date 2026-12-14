@@ -1,0 +1,61 @@
+using UnityEngine;
+using UnityEngine.UI;
+
+[RequireComponent(typeof(Image))]
+public class CursorHole : MonoBehaviour
+{
+    [SerializeField] private Material holeMaterial;   // drag M_CursorHole
+    [SerializeField] private float radius = 120f;     // ukuran lubang (satuan canvas)
+    [SerializeField, Range(0f, 1f)] private float softness = 0.4f;
+    [SerializeField] private float speed = 12f;       // kecepatan lubang membesar/mengecil
+
+    private static readonly int HolePosId = Shader.PropertyToID("_HolePos");
+    private static readonly int HoleRadiusId = Shader.PropertyToID("_HoleRadius");
+    private static readonly int HoleSoftId = Shader.PropertyToID("_HoleSoftness");
+
+    private Image img;
+    private RectTransform rt;
+    private Canvas rootCanvas;
+    private Material mat;
+    private float current;
+
+    void Awake()
+    {
+        img = GetComponent<Image>();
+        rt = GetComponent<RectTransform>();
+        rootCanvas = GetComponentInParent<Canvas>().rootCanvas;
+
+        mat = new Material(holeMaterial); // instance sendiri per objek
+        img.material = mat;
+        mat.SetFloat(HoleSoftId, softness);
+    }
+
+    void Update()
+    {
+        Camera cam = rootCanvas.renderMode == RenderMode.ScreenSpaceOverlay
+            ? null : rootCanvas.worldCamera;
+
+        Vector2 mouse = UnityEngine.InputSystem.Mouse.current != null
+            ? UnityEngine.InputSystem.Mouse.current.position.ReadValue()
+            : Vector2.zero;
+
+        bool inside = RectTransformUtility.RectangleContainsScreenPoint(rt, mouse, cam);
+
+        if (inside)
+        {
+            mat.SetVector(HolePosId, new Vector4(mouse.x, mouse.y, 0, 0)); // pixel layar
+        }
+
+        float pixelRadius = radius * rootCanvas.scaleFactor;
+        float target = inside ? pixelRadius : 0f;
+        current = Mathf.Lerp(current, target, 1f - Mathf.Exp(-speed * Time.deltaTime));
+        if (current < 0.01f) current = 0f;
+
+        mat.SetFloat(HoleRadiusId, current);
+    }
+
+    void OnDestroy()
+    {
+        if (mat != null) Destroy(mat);
+    }
+}
