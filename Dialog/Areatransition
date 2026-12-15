@@ -1,0 +1,61 @@
+using UnityEngine;
+
+[RequireComponent(typeof(InteractionPrompt))]
+public class AreaTransition : MonoBehaviour
+{
+    [Tooltip("Nama scene tujuan, harus persis sama kayak nama scene di Build Settings, misal: Distrik1")]
+    [SerializeField] private string targetSceneName;
+
+    [Tooltip("Opsional: nama GameObject titik spawn di scene tujuan (misal 'SpawnPoint_DoorClinicsDrSera'). Kosongkan kalau Player gak perlu reposisi khusus, biarin di posisi default scene itu.")]
+    [SerializeField] private string targetSpawnPointName;
+
+    [Header("Peringatan Level (opsional)")]
+    [Tooltip("0 = tanpa peringatan. Isi 25 untuk UndergroundTransit.")]
+    [SerializeField] private int recommendedLevel = 0;
+
+    private InteractionPrompt prompt;
+
+    void Awake()
+    {
+        prompt = GetComponent<InteractionPrompt>();
+    }
+
+    void OnEnable()
+    {
+        prompt.onInteract.AddListener(HandleInteract);
+    }
+
+    void OnDisable()
+    {
+        prompt.onInteract.RemoveListener(HandleInteract);
+    }
+
+    void HandleInteract()
+    {
+        if (SceneTransitionManager.Instance == null)
+        {
+            Debug.LogWarning("SceneTransitionManager belum ada / belum di-DontDestroyOnLoad di scene ini!");
+            return;
+        }
+
+        if (recommendedLevel > 0)
+        {
+            int level = CharacterProgress.GetLevel("enji");
+            if (level < recommendedLevel)
+            {
+                Time.timeScale = 0f;
+                LevelWarningPopup.Show(recommendedLevel, level,
+                    () => { Time.timeScale = 1f; Go(); },
+                    () => { Time.timeScale = 1f; });
+                return;
+            }
+        }
+
+        Go();
+    }
+
+    void Go()
+    {
+        SceneTransitionManager.Instance.FadeAndLoad(targetSceneName, targetSpawnPointName);
+    }
+}
