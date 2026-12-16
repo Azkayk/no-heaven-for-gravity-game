@@ -1,0 +1,58 @@
+using System.Collections;
+using UnityEngine;
+
+public class DialogueApproach : MonoBehaviour
+{
+    [Tooltip("Titik berdiri Enji saat bicara. Buat Empty child dari Officer, taruh di depannya, lalu drag ke sini.")]
+    [SerializeField] private Transform standPoint;
+
+    [Tooltip("Kecepatan jalan otomatis.")]
+    [SerializeField] private float walkSpeed = 3f;
+
+    [Tooltip("Toleransi jarak ke titik berdiri.")]
+    [SerializeField] private float arriveDistance = 0.1f;
+
+    [Tooltip("Batas waktu jalan otomatis (detik), supaya tidak macet kalau terhalang.")]
+    [SerializeField] private float maxWalkSeconds = 3f;
+
+    [Tooltip("Dipanggil setelah Enji sampai dan menghadap Officer. Hubungkan ke fungsi yang memulai dialog.")]
+    public UnityEngine.Events.UnityEvent onArrived;
+
+    private bool busy;
+
+    /// <summary>Hubungkan ke event On Interact (menggantikan pemanggilan dialog langsung).</summary>
+    public void Begin()
+    {
+        if (busy) return;
+        PlayerController pc = FindFirstObjectByType<PlayerController>();
+        if (pc == null || standPoint == null) { onArrived.Invoke(); return; }
+
+        busy = true;
+        StartCoroutine(Walk(pc));
+    }
+
+    private IEnumerator Walk(PlayerController pc)
+    {
+        pc.SetMovementLocked(true);
+        GameplayInputBlocker.SetCutscene(true);   // cegah klik jadi Attack selama berjalan
+
+        float targetX = standPoint.position.x;
+        float t = 0f;
+
+        while (t < maxWalkSeconds && Mathf.Abs(pc.transform.position.x - targetX) > arriveDistance)
+        {
+            float dir = Mathf.Sign(targetX - pc.transform.position.x);
+            pc.SetFacingDirection(dir);
+            pc.ForceVelocityX(dir * walkSpeed);
+            t += Time.deltaTime;
+            yield return null;
+        }
+
+        pc.ForceVelocityX(0f);
+        pc.SetFacingDirection(transform.position.x - pc.transform.position.x);   // hadap Officer
+
+        GameplayInputBlocker.SetCutscene(false);
+        busy = false;
+        onArrived.Invoke();
+    }
+}
