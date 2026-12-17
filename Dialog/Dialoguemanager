@@ -1,0 +1,409 @@
+using System.Collections;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+public class DialogueManager : MonoBehaviour
+{
+    public static DialogueManager Instance { get; private set; }
+
+    [Header("UI Group (fade in/out keseluruhan)")]
+    [Tooltip("CanvasGroup yang membungkus SEMUA elemen dialog (DialoguePanel + kedua Portrait). Dipakai buat fade in pas dialog mulai, fade out pas dialog selesai.")]
+    [SerializeField] private CanvasGroup dialogueUIGroup;
+    [SerializeField] private float uiFadeDuration = 0.3f;
+
+    [Header("Panel & Box")]
+    [Tooltip("Dialog box-nya cuma satu, sprite-nya diatur manual lewat Inspector Image-nya sendiri, gak diganti-ganti lewat kode.")]
+    [SerializeField] private GameObject dialoguePanel;
+
+    [Header("Text")]
+    [SerializeField] private TMP_Text speakerNameText;
+    [SerializeField] private TMP_Text dialogueText;
+    [Tooltip("Jeda antar huruf pas efek ngetik, dalam detik. Makin kecil makin cepat.")]
+    [SerializeField] private float typeSpeed = 0.03f;
+
+    [Header("Continue Icon")]
+    [Tooltip("Icon segitiga yang muncul & bounce pas satu baris teks selesai diketik.")]
+    [SerializeField] private GameObject continueIcon;
+
+    [Header("Character Portraits")]
+    [Tooltip("Gambar karakter NPC yang berdiri di layar pas dialog.")]
+    [SerializeField] private Image npcPortrait;
+    [Tooltip("Gambar karakter Player yang berdiri di layar pas dialog.")]
+    [SerializeField] private Image playerPortrait;
+    [Tooltip("Warna portrait yang lagi TIDAK ngomong (redup/gelap), kayak di Reverse: 1999.")]
+    [SerializeField] private Color dimmedPortraitColor = new Color(0.35f, 0.35f, 0.4f, 1f);
+    [SerializeField] private float portraitTransitionSpeed = 8f;
+
+    [Header("Choice UI (percabangan)")]
+    [Tooltip("Panel yang isinya tombol-tombol pilihan, muncul di akhir sequence yang hasChoiceAtEnd = true")]
+    [SerializeField] private GameObject choicePanel;
+    [Tooltip("Siapin beberapa tombol sekaligus (misal 2), yang gak kepake otomatis disembunyikan")]
+    [SerializeField] private Button[] choiceButtons;
+    [SerializeField] private TMP_Text[] choiceButtonLabels;
+
+    [Header("Voice")]
+    [Tooltip("AudioSource buat suara dialog. Kalau dikosongin, otomatis dibuatin pas game mulai.")]
+    [SerializeField] private AudioSource voiceSource;
+    [Range(0f, 1f)]
+    [SerializeField] private float voiceVolume = 1f;
+
+    private DialogueLine[] currentLines;
+    private DialogueSequence currentSequence;
+    private int currentIndex;
+    private bool isTyping;
+    private Coroutine typingCoroutine;
+    private Coroutine npcPortraitCoroutine;
+    private Coroutine playerPortraitCoroutine;
+    private Coroutine uiFadeCoroutine;
+    private PlayerController activePlayer;
+
+    void Awake()
+    {
+        if (Instance != null && Instance != this)
+        {
+            Destroy(gameObject);
+            return;
+        }
+
+        Instance = this;
+
+        if (voiceSource == null)
+        {
+            voiceSource = gameObject.AddComponent<AudioSource>();
+        }
+        voiceSource.playOnAwake = false;
+        voiceSource.loop = false;
+        voiceSource.spatialBlend = 0f; // 2D, gak tergantung posisi kamera
+
+        if (dialoguePanel != null) dialoguePanel.SetActive(true); // biarin aktif, visibility diatur CanvasGroup
+        if (continueIcon != null) continueIcon.SetActive(false);
+        if (choicePanel != null) choicePanel.SetActive(false);
+
+        if (dialogueUIGroup != null)
+        {
+            dialogueUIGroup.alpha = 0f;
+            dialogueUIGroup.interactable = false;
+            dialogueUIGroup.blocksRaycasts = false;
+        }
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            GameplayInputBlocker.SetDialogue(false);
+            InventoryState.Set("dialogue", false);  // <-- BARU
+        }
+    }
+
+    void Update()
+    {
+        if (currentLines == null) return; // gak ada dialog yang lagi jalan (termasuk pas choice panel lagi nunggu klik)
+        if (activePlayer == null) return;
+        if (!activePlayer.InteractRequested) return;
+
+        activePlayer.ConsumeInteractRequest();
+        Advance();
+    }
+
+    public bool IsDialogueActive => currentLines != null;
+
+    public void StartDialogue(DialogueSequence sequence)
+    {
+        if (sequence == null)
+        {
+            Debug.LogWarning("StartDialogue dipanggil tapi field 'Dialogue' di DialogueTrigger masih kosong (None). Assign asset DialogueSequence-nya dulu.");
+            return;
+        }
+
+        if (sequence.lines == null || sequence.lines.Length == 0)
+        {
+            Debug.LogWarning($"DialogueSequence '{sequence.name}' assigned tapi array 'Lines'-nya masih kosong. Isi minimal 1 baris dialog dulu.");
+            return;
+        }
+
+        if (currentLines != null)
+        {
+            Debug.LogWarning("StartDialogue dipanggil tapi ada dialog lain yang masih jalan. Diabaikan.");
+            return;
+        }
+
+        activePlayer = FindFirstObjectByType<PlayerController>();
+        if (activePlayer != null)
+        {
+            activePlayer.SetMovementLocked(true);
+            // Konsumsi dulu request E yang barusan dipakai buat MULAI dialog ini,
+            // biar gak ke-baca lagi sebagai "Advance" di frame yang sama.
+            activePlayer.ConsumeInteractRequest();
+        }
+        else
+        {
+            Debug.LogWarning("Dialog dimulai tapi PlayerController gak ketemu di scene ini.");
+        }
+
+        currentSequence = sequence;
+        currentLines = sequence.lines;
+        currentIndex = 0;
+
+        GameplayInputBlocker.SetDialogue(true);
+        InventoryState.Set("dialogue", true);
+        FadeUIGroup(1f);
+
+        ShowLine(currentIndex);
+    }
+
+    private void FadeUIGroup(float targetAlpha)
+    {
+        if (dialogueUIGroup == null) return;
+
+        if (uiFadeCoroutine != null) StopCoroutine(uiFadeCoroutine);
+        uiFadeCoroutine = StartCoroutine(FadeUIGroupRoutine(targetAlpha));
+    }
+
+    private IEnumerator FadeUIGroupRoutine(float targetAlpha)
+    {
+        // Begitu mulai fade in, langsung aktifin interaksi (biar klik-skip bisa dipakai dari awal).
+        // Begitu mulai fade out, langsung matiin interaksi (biar gak nyangkut klik pas lagi ngilang).
+        if (targetAlpha > 0f)
+        {
+            dialogueUIGroup.interactable = true;
+            dialogueUIGroup.blocksRaycasts = true;
+        }
+        else
+        {
+            dialogueUIGroup.interactable = false;
+            dialogueUIGroup.blocksRaycasts = false;
+        }
+
+        float startAlpha = dialogueUIGroup.alpha;
+        float elapsed = 0f;
+
+        while (elapsed < uiFadeDuration)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            dialogueUIGroup.alpha = Mathf.Lerp(startAlpha, targetAlpha, elapsed / uiFadeDuration);
+            yield return null;
+        }
+
+        dialogueUIGroup.alpha = targetAlpha;
+    }
+
+    private void PlayVoice(AudioClip clip)
+    {
+        if (voiceSource == null) return;
+
+        voiceSource.Stop(); // cegah suara numpuk kalau player lanjut cepat
+        if (clip == null) return;
+
+        voiceSource.PlayOneShot(clip, voiceVolume);
+    }
+
+    private void StopVoice()
+    {
+        if (voiceSource != null) voiceSource.Stop();
+    }
+
+    private void ShowLine(int index)
+    {
+        DialogueLine line = currentLines[index];
+
+        if (speakerNameText != null)
+        {
+            speakerNameText.text = line.speakerName;
+        }
+
+        UpdatePortraitHighlight(line.speaker);
+
+        if (continueIcon != null) continueIcon.SetActive(false);
+
+        if (typingCoroutine != null) StopCoroutine(typingCoroutine);
+        typingCoroutine = StartCoroutine(TypeLine(line.text));
+
+        PlayVoice(line.voiceClip);
+    }
+
+    /// <summary>
+    /// Portrait karakter yang lagi ngomong jadi terang (warna asli),
+    /// yang gak ngomong jadi redup — transisinya halus, bukan langsung ganti.
+    /// </summary>
+    private void UpdatePortraitHighlight(DialogueSpeaker speaker)
+    {
+        bool npcIsSpeaking = speaker == DialogueSpeaker.NPC;
+
+        if (npcPortrait != null)
+        {
+            Color target = npcIsSpeaking ? Color.white : dimmedPortraitColor;
+            if (npcPortraitCoroutine != null) StopCoroutine(npcPortraitCoroutine);
+            npcPortraitCoroutine = StartCoroutine(LerpPortraitColor(npcPortrait, target));
+        }
+
+        if (playerPortrait != null)
+        {
+            Color target = npcIsSpeaking ? dimmedPortraitColor : Color.white;
+            if (playerPortraitCoroutine != null) StopCoroutine(playerPortraitCoroutine);
+            playerPortraitCoroutine = StartCoroutine(LerpPortraitColor(playerPortrait, target));
+        }
+    }
+
+    private IEnumerator LerpPortraitColor(Image portrait, Color target)
+    {
+        while (Vector4.Distance(portrait.color, target) > 0.01f)
+        {
+            portrait.color = Color.Lerp(portrait.color, target, Time.deltaTime * portraitTransitionSpeed);
+            yield return null;
+        }
+        portrait.color = target;
+    }
+
+    private IEnumerator TypeLine(string fullText)
+    {
+        isTyping = true;
+        dialogueText.text = "";
+
+        foreach (char c in fullText)
+        {
+            dialogueText.text += c;
+            yield return new WaitForSeconds(typeSpeed);
+        }
+
+        isTyping = false;
+        if (continueIcon != null) continueIcon.SetActive(true);
+    }
+
+    /// <summary>
+    /// Dipanggil pas Player tekan tombol Interact (E), atau klik kiri di area dialog box.
+    /// Kalau teks masih dalam proses ngetik: langsung tampilin penuh (skip animasi).
+    /// Kalau teks udah selesai diketik: lanjut ke baris berikutnya, atau tutup dialog kalau ini baris terakhir.
+    /// </summary>
+    public void Advance()
+    {
+        if (currentLines == null) return;
+
+        if (isTyping)
+        {
+            CompleteCurrentLine();
+            return;
+        }
+
+        currentIndex++;
+        if (currentIndex >= currentLines.Length)
+        {
+            EndDialogue();
+        }
+        else
+        {
+            ShowLine(currentIndex);
+        }
+    }
+
+    private void CompleteCurrentLine()
+    {
+        if (typingCoroutine != null) StopCoroutine(typingCoroutine);
+        dialogueText.text = currentLines[currentIndex].text;
+        isTyping = false;
+        if (continueIcon != null) continueIcon.SetActive(true);
+    }
+
+    private void EndDialogue()
+    {
+        DialogueSequence finishedSequence = currentSequence;
+
+        currentLines = null;
+        currentIndex = 0;
+        currentSequence = null;
+
+        if (continueIcon != null) continueIcon.SetActive(false);
+
+        if (finishedSequence != null && finishedSequence.hasChoiceAtEnd &&
+            finishedSequence.choices != null && finishedSequence.choices.Length > 0)
+        {
+            ShowChoices(finishedSequence.choices);
+            return; // jangan fade out / unlock player dulu, tunggu pemain milih tombol
+        }
+
+        StopVoice();
+        GameplayInputBlocker.SetDialogue(false);
+        InventoryState.Set("dialogue", false);
+        FadeUIGroup(0f);
+
+        if (activePlayer != null)
+        {
+            activePlayer.SetMovementLocked(false);
+        }
+        activePlayer = null;
+    }
+
+    private void ShowChoices(DialogueChoice[] choices)
+    {
+        if (choicePanel != null) choicePanel.SetActive(true);
+
+        for (int i = 0; i < choiceButtons.Length; i++)
+        {
+            if (choiceButtons[i] == null) continue;
+
+            if (i < choices.Length)
+            {
+                var choice = choices[i]; // local copy, penting buat closure di listener bawah
+                choiceButtons[i].gameObject.SetActive(true);
+
+                if (i < choiceButtonLabels.Length && choiceButtonLabels[i] != null)
+                    choiceButtonLabels[i].text = choice.label;
+
+                choiceButtons[i].onClick.RemoveAllListeners();
+                choiceButtons[i].onClick.AddListener(() => OnChoiceSelected(choice));
+            }
+            else
+            {
+                choiceButtons[i].gameObject.SetActive(false);
+            }
+        }
+    }
+
+    private void OnChoiceSelected(DialogueChoice choice)
+    {
+        if (choicePanel != null) choicePanel.SetActive(false);
+
+        HandleChoiceAction(choice.action);
+        choice.onChosen?.Invoke();
+
+        if (choice.followUpDialogue != null && choice.followUpDialogue.lines != null && choice.followUpDialogue.lines.Length > 0)
+        {
+            // Lanjut ke dialog berikutnya tanpa nutup UI dulu, biar transisinya mulus
+            currentSequence = choice.followUpDialogue;
+            currentLines = choice.followUpDialogue.lines;
+            currentIndex = 0;
+            ShowLine(currentIndex);
+        }
+        else
+        {
+            // Gak ada dialog lanjutan langsung -> tutup dialog & balikin kontrol ke player
+            StopVoice();
+            GameplayInputBlocker.SetDialogue(false);
+            InventoryState.Set("dialogue", false);
+            FadeUIGroup(0f);
+            if (activePlayer != null)
+            {
+                activePlayer.SetMovementLocked(false);
+            }
+            activePlayer = null;
+        }
+    }
+
+    /// <summary>
+    /// Nyalurin aksi yang dipilih di Inspector asset (dropdown "Action") ke script scene yang bersangkutan.
+    /// Tambahin case baru di sini kalau nanti ada aksi lain (sejajar sama enum DialogueChoiceAction).
+    /// </summary>
+    private void HandleChoiceAction(DialogueChoiceAction action)
+    {
+        switch (action)
+        {
+            case DialogueChoiceAction.OpenPerksShop:
+                if (Perksshopui.Instance != null)
+                    Perksshopui.Instance.Open();
+                else
+                    Debug.LogWarning("Pilihan dialog minta buka Perks Shop, tapi PerksShopUI.Instance null — pastikan GameObject PerksShopUI ada di scene ini.");
+                break;
+        }
+    }
+}
