@@ -1,0 +1,30 @@
+using UnityEngine;
+
+[RequireComponent(typeof(RectTransform))]
+public class DialogueContinueIconBounce : MonoBehaviour
+{
+    [SerializeField] private float bounceHeight = 6f;
+    [SerializeField] private float bounceSpeed = 4f;
+
+    private RectTransform rectTransform;
+    private Vector2 startPos;
+
+    void Awake()
+    {
+        rectTransform = GetComponent<RectTransform>();
+        startPos = rectTransform.anchoredPosition;
+    }
+
+    void OnEnable()
+    {
+        // Setiap kali icon ini di-SetActive(true) lagi, catat ulang posisi awalnya
+        // biar bounce-nya gak "melenceng" dari posisi aslinya di dialog box.
+        startPos = rectTransform.anchoredPosition;
+    }
+
+    void Update()
+    {
+        float offset = Mathf.Sin(Time.time * bounceSpeed) * bounceHeight;
+        rectTransform.anchoredPosition = startPos + new Vector2(0f, offset);
+    }
+}
