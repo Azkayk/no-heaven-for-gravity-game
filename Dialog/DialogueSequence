@@ -1,0 +1,66 @@
+using UnityEngine;
+using UnityEngine.Events;
+
+public enum DialogueSpeaker
+{
+    NPC,
+    Player
+}
+
+[System.Serializable]
+public class DialogueLine
+{
+    public DialogueSpeaker speaker;
+    public string speakerName;
+
+    [TextArea(2, 4)]
+    public string text;
+
+    [Header("Voice (opsional)")]
+    [Tooltip("Audio yang diputar sekali pas baris ini muncul. Kosongin kalau baris ini gak ada suaranya.")]
+    public AudioClip voiceClip;
+}
+
+/// <summary>
+/// Aksi bawaan yang bisa dipicu dari sebuah pilihan dialog, dipanggil lewat kode
+/// (bukan drag GameObject scene ke asset, karena Unity gak ngizinin itu).
+/// Tambahin case baru di sini + di DialogueManager.OnChoiceSelected() kalau butuh aksi lain nanti.
+/// </summary>
+public enum DialogueChoiceAction
+{
+    None,
+    OpenPerksShop
+}
+
+/// <summary>
+/// 1 opsi tombol pilihan yang muncul di akhir sebuah DialogueSequence
+/// (dipakai kalau hasChoiceAtEnd = true di sequence itu).
+/// </summary>
+[System.Serializable]
+public class DialogueChoice
+{
+    [Tooltip("Teks yang muncul di tombolnya, misal \"View Perks Shop\" atau \"Leave\"")]
+    public string label;
+
+    [Tooltip("Opsional. Kalau diisi, begitu tombol ini diklik dialog otomatis lanjut ke sequence ini (misal baris balasan Dr.Sera).")]
+    public DialogueSequence followUpDialogue;
+
+    [Tooltip("Pilih aksi bawaan yang mau dipicu pas tombol ini diklik (misal buka Perks Shop). Pilih None kalau gak butuh.")]
+    public DialogueChoiceAction action = DialogueChoiceAction.None;
+
+    [Tooltip("Opsional, jarang dipakai: cuma bisa nunjuk ke SCRIPT/PREFAB di Project, TIDAK BISA nunjuk ke GameObject di scene (batasan Unity).")]
+    public UnityEvent onChosen;
+}
+
+[CreateAssetMenu(fileName = "New Dialogue", menuName = "Dialogue/Dialogue Sequence")]
+public class DialogueSequence : ScriptableObject
+{
+    public DialogueLine[] lines;
+
+    [Header("Percabangan (opsional)")]
+    [Tooltip("Centang kalau di akhir sequence ini harus muncul tombol pilihan, bukan langsung nutup dialog")]
+    public bool hasChoiceAtEnd;
+
+    [Tooltip("Biasanya isi 2 (misal \"View Perks Shop\" dan \"Leave\")")]
+    public DialogueChoice[] choices;
+}
