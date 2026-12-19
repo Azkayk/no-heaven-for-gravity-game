@@ -1,0 +1,67 @@
+using UnityEngine;
+
+[RequireComponent(typeof(InteractionPrompt))]
+public class DialogueTrigger : MonoBehaviour
+{
+    [Header("Dialogue")]
+    [Tooltip("Dialog yang dimainkan saat pertama kali bicara dengan NPC ini.")]
+    [SerializeField] private DialogueSequence firstTimeDialogue;
+
+    [Tooltip("Dialog yang dimainkan di kedua kali dan seterusnya. Kalau dikosongkan, firstTimeDialogue akan dipakai terus.")]
+    [SerializeField] private DialogueSequence repeatDialogue;
+
+    [Tooltip("ID unik buat NPC ini, dipakai buat nyimpen status 'sudah pernah bicara'. Isi manual, jangan sama dengan NPC lain (misal: 'DrSera').")]
+    [SerializeField] private string npcId;
+
+    private InteractionPrompt prompt;
+
+    private string SaveKey => $"DialogueMet_{npcId}";
+
+    void Awake()
+    {
+        prompt = GetComponent<InteractionPrompt>();
+
+        if (string.IsNullOrEmpty(npcId))
+        {
+            Debug.LogWarning($"[DialogueTrigger] '{gameObject.name}': field 'Npc Id' masih kosong. Isi dulu di Inspector supaya status dialog tersimpan dengan benar.");
+        }
+    }
+
+    void OnEnable()
+    {
+        prompt.onInteract.AddListener(HandleInteract);
+    }
+
+    void OnDisable()
+    {
+        prompt.onInteract.RemoveListener(HandleInteract);
+    }
+
+    void HandleInteract()
+    {
+        bool alreadyMet = SlotStore.GetInt(SaveKey, 0) == 1;
+        DialogueSequence dialogueToPlay;
+
+        if (!alreadyMet)
+        {
+            dialogueToPlay = firstTimeDialogue;
+            SlotStore.SetInt(SaveKey, 1);
+            SlotStore.Save();
+        }
+        else
+        {
+            dialogueToPlay = repeatDialogue != null ? repeatDialogue : firstTimeDialogue;
+        }
+
+        Debug.Log($"[DialogueTrigger] '{gameObject.name}': HandleInteract terpanggil, alreadyMet={alreadyMet}, dialogue asset = {(dialogueToPlay != null ? dialogueToPlay.name : "NULL")}");
+
+        if (DialogueManager.Instance != null)
+        {
+            DialogueManager.Instance.StartDialogue(dialogueToPlay);
+        }
+        else
+        {
+            Debug.LogWarning("DialogueManager belum ada di scene ini!");
+        }
+    }
+}
