@@ -1,0 +1,121 @@
+using UnityEngine;
+using UnityEngine.Events;
+
+[RequireComponent(typeof(Collider2D))]
+public class InteractionPrompt : MonoBehaviour
+{
+    [Header("Prompt Visual")]
+    [Tooltip("GameObject icon 'tekan E' yang otomatis muncul/hilang pas Player masuk/keluar area ini.")]
+    [SerializeField] private GameObject promptIcon;
+
+    [Header("Highlight (Silhouette/Outline)")]
+    [Tooltip("GameObject anak berisi SpriteRenderer duplikat buat efek highlight kuning. Muncul/hilang bareng promptIcon.")]
+    [SerializeField] private GameObject highlightObject;
+    [Tooltip("SpriteRenderer NPC/objek aslinya, dipake buat nyalin sprite + flip tiap frame biar highlight selalu ngikutin animasi/arah hadap aslinya.")]
+    [SerializeField] private SpriteRenderer sourceSpriteRenderer;
+
+    [Header("Event")]
+    [Tooltip("Dipanggil setiap kali Player menekan tombol Interact selagi berada di dalam area ini.")]
+    public UnityEvent onInteract;
+
+    [Header("Kunci Tutorial")]                                      // tambahkan 3 baris ini
+    [Tooltip("Centang untuk pintu: selama tutorial berjalan, interaksi ditolak dan muncul notifikasi.")]
+    [SerializeField] private bool blockWhileTutorialLocked = false;
+
+    private PlayerController playerInRange;
+    private SpriteRenderer highlightSpriteRenderer;
+
+    void Awake()
+    {
+        if (promptIcon != null)
+        {
+            promptIcon.SetActive(false);
+        }
+
+        if (highlightObject != null)
+        {
+            highlightSpriteRenderer = highlightObject.GetComponent<SpriteRenderer>();
+            highlightObject.SetActive(false);
+        }
+    }
+
+    void OnTriggerEnter2D(Collider2D other)
+    {
+        PlayerController pc = other.GetComponent<PlayerController>();
+        if (pc == null) return;
+
+        Debug.Log($"[InteractionPrompt] Player masuk area '{gameObject.name}'.");
+
+        playerInRange = pc;
+        pc.ConsumeInteractRequest(); // buang E yang ditekan sebelum masuk area
+
+        if (promptIcon != null)
+        {
+            promptIcon.SetActive(true);
+        }
+        if (highlightObject != null)
+        {
+            highlightObject.SetActive(true);
+        }
+    }
+
+    void OnTriggerExit2D(Collider2D other)
+    {
+        PlayerController pc = other.GetComponent<PlayerController>();
+        if (pc == null || pc != playerInRange) return;
+
+        playerInRange = null;
+        if (promptIcon != null)
+        {
+            promptIcon.SetActive(false);
+        }
+        if (highlightObject != null)
+        {
+            highlightObject.SetActive(false);
+        }
+    }
+
+    void Update()
+    {
+        SyncHighlightVisual();
+
+        if (playerInRange == null) return;
+
+        if (playerInRange.IsMovementLocked)
+        {
+            if (playerInRange.InteractRequested)
+            {
+                Debug.Log($"[InteractionPrompt] '{gameObject.name}': E ditekan tapi diabaikan karena IsMovementLocked = true.");
+            }
+            return;
+        }
+
+        if (!playerInRange.InteractRequested) return;
+
+        if (blockWhileTutorialLocked && TutorialGate.IsLocked)      // tambahkan 5 baris ini
+        {
+            playerInRange.ConsumeInteractRequest();
+            TutorialGate.NotifyBlocked();
+            return;
+        }
+
+        Debug.Log($"[InteractionPrompt] '{gameObject.name}': E terdeteksi, invoke onInteract sekarang.");
+
+        playerInRange.ConsumeInteractRequest();
+        onInteract?.Invoke();
+    }
+
+    /// <summary>
+    /// Nyalin sprite (frame animasi saat ini) dan flipX dari sourceSpriteRenderer ke highlight,
+    /// tiap frame selama highlight lagi aktif. Biar highlight otomatis ngikutin kalau NPC-nya
+    /// punya animasi idle atau bisa ganti arah hadap.
+    /// </summary>
+    void SyncHighlightVisual()
+    {
+        if (highlightSpriteRenderer == null || sourceSpriteRenderer == null) return;
+        if (highlightObject == null || !highlightObject.activeSelf) return;
+
+        highlightSpriteRenderer.sprite = sourceSpriteRenderer.sprite;
+        highlightSpriteRenderer.flipX = sourceSpriteRenderer.flipX;
+    }
+}
