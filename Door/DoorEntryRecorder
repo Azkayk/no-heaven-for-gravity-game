@@ -1,0 +1,24 @@
+using UnityEngine;
+
+/// <summary>
+/// Mencatat pintu mana yang sedang didekati/dimasuki player.
+/// Pintu terakhir yang areanya dimasuki player = pintu yang dipakai.
+/// </summary>
+[RequireComponent(typeof(Collider2D))]
+public class DoorEntryRecorder : MonoBehaviour
+{
+    [Tooltip("Nama grup. Pintu dan spawn point yang berpasangan harus memakai nama yang sama.")]
+    [SerializeField] private string groupId = "ClinicsDrSera";
+
+    [Tooltip("Spawn point pasangan pintu ini (tempat player muncul saat kembali).")]
+    [SerializeField] private Transform spawnPoint;
+
+    [SerializeField] private string playerTag = "Player";
+
+    private void OnTriggerEnter2D(Collider2D other)
+    {
+        if (spawnPoint == null) return;
+        if (other.CompareTag(playerTag) || other.transform.root.CompareTag(playerTag))
+            DoorSpawnMemory.Set(groupId, spawnPoint.name);
+    }
+}
