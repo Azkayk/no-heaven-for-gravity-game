@@ -1,0 +1,53 @@
+using UnityEngine;
+
+/// <summary>
+/// Dipasang di object induk spawn point (SpawnPoint_DoorClinicsDr.Sera).
+/// Saat scene dimuat, induk dipindah ke posisi spawn point pintu yang tadi dimasuki,
+/// sehingga sistem spawn yang sudah ada (yang memakai posisi induk) otomatis muncul di tempat yang benar.
+/// Posisi dunia anak-anaknya tetap tidak berubah.
+/// </summary>
+[DefaultExecutionOrder(-1000)] // jalan lebih dulu dari script lain
+public class SpawnPointGroup : MonoBehaviour
+{
+    [SerializeField] private string groupId = "ClinicsDrSera";
+
+    [Tooltip("Dipakai kalau belum ada pintu yang tercatat (misal game baru dimuat). Kosong = anak pertama.")]
+    [SerializeField] private Transform defaultPoint;
+
+    private void Awake()
+    {
+        Transform chosen = FindChosen();
+        if (chosen == null) return;
+
+        Vector3 delta = chosen.position - transform.position;
+        if (delta == Vector3.zero) return;
+
+        // Simpan posisi dunia anak-anak, pindahkan induk, lalu kembalikan anak-anak
+        var children = new Transform[transform.childCount];
+        var worldPos = new Vector3[transform.childCount];
+        for (int i = 0; i < children.Length; i++)
+        {
+            children[i] = transform.GetChild(i);
+            worldPos[i] = children[i].position;
+        }
+
+        transform.position = chosen.position;
+
+        for (int i = 0; i < children.Length; i++)
+            children[i].position = worldPos[i];
+    }
+
+    private Transform FindChosen()
+    {
+        string remembered = DoorSpawnMemory.Get(groupId);
+
+        if (!string.IsNullOrEmpty(remembered))
+        {
+            foreach (Transform child in transform)
+                if (child.name == remembered) return child;
+        }
+
+        if (defaultPoint != null) return defaultPoint;
+        return transform.childCount > 0 ? transform.GetChild(0) : null;
+    }
+}
