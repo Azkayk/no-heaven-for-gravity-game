@@ -1,0 +1,15 @@
+using System.Collections.Generic;
+
+/// <summary>
+/// Mengingat spawn point mana yang harus dipakai untuk tiap grup pintu.
+/// Static, jadi tidak hilang saat pindah scene.
+/// </summary>
+public static class DoorSpawnMemory
+{
+    private static readonly Dictionary<string, string> lastSpawn = new Dictionary<string, string>();
+
+    public static void Set(string groupId, string spawnName) => lastSpawn[groupId] = spawnName;
+
+    public static string Get(string groupId) =>
+        lastSpawn.TryGetValue(groupId, out var name) ? name : null;
+}
