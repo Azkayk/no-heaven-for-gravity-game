@@ -1,0 +1,78 @@
+using UnityEngine;
+
+/// <summary>
+/// NPC menghadap player selama player berada di dalam area trigger NPC.
+/// Membalik lewat SpriteRenderer.flipX, jadi child (InteractIcon) dan collider tidak ikut berbalik.
+/// </summary>
+[RequireComponent(typeof(SpriteRenderer))]
+public class NpcFacePlayer : MonoBehaviour
+{
+    [Header("Sprite")]
+    [Tooltip("Centang kalau gambar asli NPC (tanpa flip) menghadap KANAN. Kosongkan kalau menghadap KIRI.")]
+    [SerializeField] private bool spriteFacesRight = false;
+
+    [Tooltip("Renderer lain yang harus ikut dibalik (contoh: sprite di child 'Highlight').")]
+    [SerializeField] private SpriteRenderer[] extraRenderers;
+
+    [Header("Deteksi Player")]
+    [SerializeField] private string playerTag = "Player";
+
+    [Tooltip("Jarak minimum dari NPC (dalam unit) sebelum arah hadap berubah, supaya tidak gonta-ganti saat player tepat di atas NPC.")]
+    [SerializeField] private float deadZone = 0.3f;
+
+    [Header("Saat Player Keluar Area")]
+    [Tooltip("Kalau dicentang, NPC kembali ke arah hadap awalnya saat player keluar area.")]
+    [SerializeField] private bool resetOnExit = false;
+
+    private SpriteRenderer sr;
+    private Transform player;
+    private bool initialFlipX;
+    private bool faceRight;   // arah hadap saat ini
+
+    private void Awake()
+    {
+        sr = GetComponent<SpriteRenderer>();
+        initialFlipX = sr.flipX;
+        faceRight = spriteFacesRight ? !initialFlipX : initialFlipX;
+    }
+
+    private void Update()
+    {
+        if (player == null) return;
+
+        float dx = player.position.x - transform.position.x;
+        if (Mathf.Abs(dx) < deadZone) return;
+
+        faceRight = dx > 0f;
+    }
+
+    // LateUpdate supaya tetap menang walau Animator ikut mengatur flip
+    private void LateUpdate()
+    {
+        bool flip = faceRight ? !spriteFacesRight : spriteFacesRight;
+        sr.flipX = flip;
+
+        if (extraRenderers == null) return;
+        foreach (var r in extraRenderers)
+            if (r != null) r.flipX = flip;
+    }
+
+    private void OnTriggerEnter2D(Collider2D other)
+    {
+        if (IsPlayer(other)) player = other.transform;
+    }
+
+    private void OnTriggerExit2D(Collider2D other)
+    {
+        if (!IsPlayer(other)) return;
+
+        player = null;
+        if (resetOnExit)
+            faceRight = spriteFacesRight ? !initialFlipX : initialFlipX;
+    }
+
+    private bool IsPlayer(Collider2D other)
+    {
+        return other.CompareTag(playerTag) || other.transform.root.CompareTag(playerTag);
+    }
+}
