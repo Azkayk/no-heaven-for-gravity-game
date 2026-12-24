@@ -1,0 +1,136 @@
+using TMPro;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.UI;
+
+public static class CaptchaRobotUIBuilder
+{
+    [MenuItem("Tools/Add Captcha Robot UI")]
+    private static void Build()
+    {
+        CaptchaSequence seq = Selection.activeGameObject != null
+            ? Selection.activeGameObject.GetComponent<CaptchaSequence>()
+            : null;
+
+        if (seq == null || seq.imagePanel == null)
+        {
+            EditorUtility.DisplayDialog("Captcha Robot UI",
+                "Pilih object Officer yang memasang CaptchaSequence, dan pastikan UI captcha sudah dibuat lewat Tools > Create Captcha UI.", "OK");
+            return;
+        }
+
+        if (seq.speechBubble != null || seq.failOverlay != null)
+        {
+            EditorUtility.DisplayDialog("Captcha Robot UI",
+                "UI robot sudah terhubung. Hapus object lama dan kosongkan slotnya kalau mau membuat ulang.", "OK");
+            return;
+        }
+
+        Undo.RegisterCompleteObjectUndo(seq, "Add Captcha Robot UI");
+
+        Transform canvasT = seq.imagePanel.GetComponentInParent<Canvas>().transform;
+
+        // ---- Layar VERIFICATION FAILED (di atas panel captcha) ----
+        Image overlay = NewFullScreenPanel("FailOverlay", seq.imagePanel, new Color(0f, 0f, 0f, 0.7f));
+        var group = overlay.gameObject.AddComponent<CanvasGroup>();
+
+        TextMeshProUGUI failText = NewText("FailText", overlay.transform, "VERIFICATION FAILED", 60,
+            TextAlignmentOptions.Center, new Color(0.95f, 0.2f, 0.2f, 1f), new Vector2(500, 220), Vector2.zero);
+        failText.fontStyle = FontStyles.Bold;
+        overlay.gameObject.SetActive(false);
+
+        // ---- Bubble dialog ----
+        Color paper = new Color(0.98f, 0.98f, 0.98f, 1f);
+        Color ink = new Color(0.1f, 0.1f, 0.15f, 1f);
+
+        Image bubble = NewImage("SpeechBubble", canvasT, new Vector2(680, 120), Vector2.zero, paper);
+        bubble.raycastTarget = false;
+        bubble.rectTransform.pivot = new Vector2(0.5f, 0f); // tumbuh ke atas dari titik kepala
+
+        var outline = bubble.gameObject.AddComponent<UnityEngine.UI.Outline>();
+        outline.effectColor = new Color(0.15f, 0.15f, 0.2f, 1f);
+        outline.effectDistance = new Vector2(3f, -3f);
+
+        var layout = bubble.gameObject.AddComponent<VerticalLayoutGroup>();
+        layout.padding = new RectOffset(28, 28, 20, 20);
+        layout.childAlignment = TextAnchor.MiddleCenter;
+        layout.childControlWidth = true;
+        layout.childControlHeight = true;
+        layout.childForceExpandWidth = true;
+        layout.childForceExpandHeight = false;
+
+        var fitter = bubble.gameObject.AddComponent<ContentSizeFitter>();
+        fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        // Ekor bubble (kotak diputar 45 derajat, tidak ikut layout)
+        Image tail = NewImage("Tail", bubble.transform, new Vector2(30, 30), Vector2.zero, paper);
+        tail.raycastTarget = false;
+        RectTransform tr = tail.rectTransform;
+        tr.anchorMin = new Vector2(0.5f, 0f);
+        tr.anchorMax = new Vector2(0.5f, 0f);
+        tr.anchoredPosition = new Vector2(0f, -4f);
+        tr.localRotation = Quaternion.Euler(0, 0, 45f);
+        tail.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+
+        TextMeshProUGUI text = NewText("Text", bubble.transform, "", 34, TextAlignmentOptions.Center,
+            ink, new Vector2(600, 60), Vector2.zero);
+
+        bubble.gameObject.SetActive(false);
+
+        // ---- Hubungkan ----
+        seq.failOverlay = group;
+        seq.speechBubble = bubble.rectTransform;
+        seq.speechText = text;
+
+        EditorUtility.SetDirty(seq);
+        EditorSceneManager.MarkSceneDirty(seq.gameObject.scene);
+    }
+
+    // ---------- Helper ----------
+
+    private static RectTransform NewUI(string name, Transform parent)
+    {
+        var go = new GameObject(name, typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        return go.GetComponent<RectTransform>();
+    }
+
+    private static Image NewFullScreenPanel(string name, Transform parent, Color color)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.anchorMin = Vector2.zero;
+        rt.anchorMax = Vector2.one;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+        var img = rt.gameObject.AddComponent<Image>();
+        img.color = color;
+        return img;
+    }
+
+    private static Image NewImage(string name, Transform parent, Vector2 size, Vector2 pos, Color color)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.sizeDelta = size;
+        rt.anchoredPosition = pos;
+        var img = rt.gameObject.AddComponent<Image>();
+        img.color = color;
+        return img;
+    }
+
+    private static TextMeshProUGUI NewText(string name, Transform parent, string text, float fontSize,
+        TextAlignmentOptions align, Color color, Vector2 size, Vector2 pos)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.sizeDelta = size;
+        rt.anchoredPosition = pos;
+        var t = rt.gameObject.AddComponent<TextMeshProUGUI>();
+        t.text = text;
+        t.fontSize = fontSize;
+        t.alignment = align;
+        t.color = color;
+        t.raycastTarget = false;
+        return t;
+    }
+}
