@@ -1,0 +1,30 @@
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+public static class ClearSaveData
+{
+    [MenuItem("Tools/Save/Clear ALL Save Data (Slots + PlayerPrefs)")]
+    static void ClearAll()
+    {
+        if (EditorApplication.isPlaying)
+        {
+            Debug.LogWarning("Stop Play Mode dulu sebelum clear save data.");
+            return;
+        }
+
+        PlayerPrefs.DeleteAll();
+        PlayerPrefs.Save();
+
+        int deleted = 0;
+        foreach (var f in Directory.GetFiles(Application.persistentDataPath, "save_slot_*.json"))
+        {
+            File.Delete(f);
+            deleted++;
+        }
+        Debug.Log($"Clear selesai: PlayerPrefs + {deleted} file slot dihapus.");
+    }
+
+    [MenuItem("Tools/Save/Open Save Folder")]
+    static void OpenFolder() => EditorUtility.RevealInFinder(Application.persistentDataPath);
+}
