@@ -1,0 +1,273 @@
+using TMPro;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.UI;
+
+public static class CaptchaUIBuilder
+{
+    private static readonly Color Blue = new Color(0.29f, 0.56f, 0.89f, 1f);
+
+    [MenuItem("Tools/Create Captcha UI")]
+    private static void Build()
+    {
+        CaptchaSequence seq = Selection.activeGameObject != null
+            ? Selection.activeGameObject.GetComponent<CaptchaSequence>()
+            : null;
+
+        if (seq == null)
+        {
+            EditorUtility.DisplayDialog("Captcha UI",
+                "Pilih dulu object petugas yang memasang script CaptchaSequence di Hierarchy, lalu jalankan menu ini lagi.", "OK");
+            return;
+        }
+
+        if (seq.imagePanel != null)
+        {
+            EditorUtility.DisplayDialog("Captcha UI",
+                "UI captcha sudah terhubung. Hapus UI lama dan kosongkan slot Image Panel kalau mau membuat ulang.", "OK");
+            return;
+        }
+
+        Undo.RegisterCompleteObjectUndo(seq, "Create Captcha UI");
+
+        if (Object.FindFirstObjectByType<EventSystem>() == null)
+        {
+            var es = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
+            Undo.RegisterCreatedObjectUndo(es, "Create Captcha UI");
+        }
+
+        // ---- Canvas ----
+        var canvasGO = new GameObject("CaptchaCanvas",
+            typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+        Undo.RegisterCreatedObjectUndo(canvasGO, "Create Captcha UI");
+
+        var canvas = canvasGO.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 60;
+
+        var scaler = canvasGO.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920, 1080);
+        scaler.matchWidthOrHeight = 0.5f;
+
+        Image dim = NewFullScreenPanel("DimBackground", canvasGO.transform, new Color(0, 0, 0, 0.35f));
+
+        // ---- Kotak "I'm not a robot" ----
+        Image popupBg = NewImage("CheckboxPopup", canvasGO.transform, new Vector2(560, 140), Vector2.zero,
+            new Color(0.98f, 0.98f, 0.98f, 1f));
+        popupBg.rectTransform.pivot = new Vector2(0.5f, 0f); // tumbuh ke atas dari titik HP
+        AddOutline(popupBg.gameObject, new Color(0.8f, 0.8f, 0.8f, 1f), 3f);
+        var popupBtn = popupBg.gameObject.AddComponent<Button>();
+        popupBtn.transition = Selectable.Transition.None;
+        popupBtn.targetGraphic = popupBg;
+
+        Image box = NewImage("Box", popupBg.transform, new Vector2(64, 64), new Vector2(-215, 0), Color.white);
+        box.raycastTarget = false;
+        AddOutline(box.gameObject, new Color(0.55f, 0.55f, 0.55f, 1f), 3f);
+
+        // Spinner dari 8 titik yang berputar (tanpa butuh sprite)
+        RectTransform spinner = NewUI("Spinner", box.transform);
+        spinner.sizeDelta = new Vector2(44, 44);
+        for (int k = 0; k < 8; k++)
+        {
+            float a = k * 45f * Mathf.Deg2Rad;
+            Image dot = NewImage("Dot" + k, spinner, new Vector2(9, 9),
+                new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 18f,
+                new Color(0.1f, 0.45f, 0.95f, 0.15f + 0.85f * k / 7f));
+            dot.raycastTarget = false;
+        }
+        spinner.gameObject.SetActive(false);
+
+        RectTransform check = NewUI("CheckMark", box.transform);
+        check.sizeDelta = new Vector2(44, 44);
+        BuildCheckMark(check, 44f, new Color(0.1f, 0.7f, 0.35f, 1f));
+        check.gameObject.SetActive(false);
+
+        NewText("Label", popupBg.transform, "I'm not a robot", 38, TextAlignmentOptions.Left,
+            new Color(0.2f, 0.2f, 0.2f, 1f), new Vector2(330, 70), new Vector2(-30, 0));
+
+        Image logo = NewImage("Logo", popupBg.transform, new Vector2(56, 56), new Vector2(225, 16), Blue);
+        logo.raycastTarget = false;
+        NewText("LogoText", popupBg.transform, "reCAPTCHA", 18, TextAlignmentOptions.Center,
+            new Color(0.4f, 0.4f, 0.4f, 1f), new Vector2(120, 24), new Vector2(225, -26));
+        NewText("LogoSub", popupBg.transform, "Privacy - Terms", 14, TextAlignmentOptions.Center,
+            new Color(0.5f, 0.5f, 0.5f, 1f), new Vector2(120, 20), new Vector2(225, -46));
+
+        // ---- Panel captcha gambar ----
+        Image panel = NewImage("ImagePanel", canvasGO.transform, new Vector2(560, 800), Vector2.zero,
+            new Color(0.98f, 0.98f, 0.98f, 1f));
+        AddOutline(panel.gameObject, new Color(0.8f, 0.8f, 0.8f, 1f), 3f);
+
+        Image header = NewImage("Header", panel.transform, new Vector2(520, 150), new Vector2(0, 305), Blue);
+        header.raycastTarget = false;
+
+        TextMeshProUGUI prompt = NewText("Prompt", header.transform, "Select all images with", 26,
+            TextAlignmentOptions.Left, Color.white, new Vector2(340, 40), new Vector2(-80, 40));
+        TextMeshProUGUI question = NewText("Question", header.transform, "Question", 44,
+            TextAlignmentOptions.TopLeft, Color.white, new Vector2(340, 90), new Vector2(-80, -22));
+        question.fontStyle = FontStyles.Bold;
+        question.enableAutoSizing = true;
+        question.fontSizeMin = 22;
+        question.fontSizeMax = 44;
+
+        Image refImg = NewImage("ReferenceImage", header.transform, new Vector2(110, 110), new Vector2(185, 0), Color.white);
+        refImg.preserveAspect = true;
+        refImg.raycastTarget = false;
+        refImg.gameObject.SetActive(false);
+
+        // Bar waktu: pivot di kiri, dikecilkan lewat Scale X
+        Image timerBar = NewImage("TimerBar", panel.transform, new Vector2(520, 10), Vector2.zero, Blue);
+        timerBar.rectTransform.pivot = new Vector2(0f, 0.5f);
+        timerBar.rectTransform.anchoredPosition = new Vector2(-260, 219);
+        timerBar.raycastTarget = false;
+
+        // 9 gambar
+        var tileViews = new CaptchaSequence.TileView[9];
+        for (int i = 0; i < 9; i++)
+        {
+            int row = i / 3, col = i % 3;
+            Vector2 pos = new Vector2((col - 1) * 168f, 124f - row * 168f);
+
+            Image container = NewImage("Tile_" + (i + 1), panel.transform, new Vector2(160, 160), pos, Color.white);
+            var btn = container.gameObject.AddComponent<Button>();
+            btn.transition = Selectable.Transition.None;
+            btn.targetGraphic = container;
+
+            Image pic = NewFullScreenPanel("Picture", container.transform, new Color(0.7f, 0.7f, 0.7f, 1f));
+            pic.raycastTarget = false;
+
+            TextMeshProUGUI num = NewText("Number", container.transform, (i + 1).ToString(), 48,
+                TextAlignmentOptions.Center, Color.white, new Vector2(100, 60), Vector2.zero);
+
+            Image badge = NewImage("SelectedMark", container.transform, new Vector2(44, 44), new Vector2(-54, 54), Blue);
+            badge.raycastTarget = false;
+            BuildCheckMark(badge.transform, 30f, Color.white);
+            badge.gameObject.SetActive(false);
+
+            tileViews[i] = new CaptchaSequence.TileView
+            {
+                button = btn,
+                picture = pic,
+                label = num,
+                selectedMark = badge.gameObject
+            };
+        }
+
+        // Bagian bawah
+        TextMeshProUGUI timerText = NewText("TimerText", panel.transform, "10.0s", 30, TextAlignmentOptions.Left,
+            new Color(0.35f, 0.35f, 0.35f, 1f), new Vector2(130, 50), new Vector2(-200, -336));
+        TextMeshProUGUI message = NewText("MessageText", panel.transform, "", 24, TextAlignmentOptions.Left,
+            new Color(0.85f, 0.2f, 0.2f, 1f), new Vector2(240, 50), new Vector2(-15, -336));
+        Button verify = NewButton("VerifyButton", panel.transform, new Vector2(160, 56), new Vector2(180, -336),
+            Blue, "Verify", Color.white);
+
+        // ---- Hubungkan ke script ----
+        seq.dimBackground = dim.gameObject;
+        seq.checkboxPopup = popupBg.rectTransform;
+        seq.checkboxButton = popupBtn;
+        seq.spinner = spinner.gameObject;
+        seq.checkMark = check.gameObject;
+        seq.imagePanel = panel.rectTransform;
+        seq.promptText = prompt;
+        seq.questionText = question;
+        seq.referenceImage = refImg;
+        seq.tiles = tileViews;
+        seq.verifyButton = verify;
+        seq.timerBar = timerBar;
+        seq.timerText = timerText;
+        seq.messageText = message;
+
+        EditorUtility.SetDirty(seq);
+        EditorSceneManager.MarkSceneDirty(seq.gameObject.scene);
+        Selection.activeGameObject = canvasGO;
+    }
+
+    // ---------- Helper ----------
+
+    private static RectTransform NewUI(string name, Transform parent)
+    {
+        var go = new GameObject(name, typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        return go.GetComponent<RectTransform>();
+    }
+
+    private static Image NewFullScreenPanel(string name, Transform parent, Color color)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.anchorMin = Vector2.zero;
+        rt.anchorMax = Vector2.one;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+        var img = rt.gameObject.AddComponent<Image>();
+        img.color = color;
+        return img;
+    }
+
+    private static Image NewImage(string name, Transform parent, Vector2 size, Vector2 pos, Color color)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.sizeDelta = size;
+        rt.anchoredPosition = pos;
+        var img = rt.gameObject.AddComponent<Image>();
+        img.color = color;
+        return img;
+    }
+
+    private static Button NewButton(string name, Transform parent, Vector2 size, Vector2 pos,
+        Color color, string label, Color labelColor)
+    {
+        Image img = NewImage(name, parent, size, pos, color);
+        var btn = img.gameObject.AddComponent<Button>();
+        btn.targetGraphic = img;
+
+        ColorBlock c = btn.colors;
+        c.pressedColor = new Color(0.65f, 0.65f, 0.65f, 1f);
+        c.selectedColor = Color.white;
+        c.fadeDuration = 0.1f;
+        btn.colors = c;
+
+        NewText("Text", img.transform, label, 32, TextAlignmentOptions.Center, labelColor, size, Vector2.zero);
+        return btn;
+    }
+
+    private static TextMeshProUGUI NewText(string name, Transform parent, string text, float fontSize,
+        TextAlignmentOptions align, Color color, Vector2 size, Vector2 pos)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.sizeDelta = size;
+        rt.anchoredPosition = pos;
+        var t = rt.gameObject.AddComponent<TextMeshProUGUI>();
+        t.text = text;
+        t.fontSize = fontSize;
+        t.alignment = align;
+        t.color = color;
+        t.raycastTarget = false;
+        return t;
+    }
+
+    private static void AddOutline(GameObject go, Color color, float distance)
+    {
+        var o = go.AddComponent<UnityEngine.UI.Outline>();
+        o.effectColor = color;
+        o.effectDistance = new Vector2(distance, -distance);
+    }
+
+    // Centang dari dua garis miring
+    private static void BuildCheckMark(Transform parent, float s, Color color)
+    {
+        float th = s * 0.14f;
+
+        Image shortStroke = NewImage("CheckShort", parent, new Vector2(th, s * 0.38f),
+            new Vector2(-0.225f * s, -0.14f * s), color);
+        shortStroke.rectTransform.localRotation = Quaternion.Euler(0, 0, 42f);
+        shortStroke.raycastTarget = false;
+
+        Image longStroke = NewImage("CheckLong", parent, new Vector2(th, s * 0.78f),
+            new Vector2(0.15f * s, 0.01f * s), color);
+        longStroke.rectTransform.localRotation = Quaternion.Euler(0, 0, -40f);
+        longStroke.raycastTarget = false;
+    }
+}
