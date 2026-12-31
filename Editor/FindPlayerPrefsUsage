@@ -1,0 +1,39 @@
+using System.IO;
+using System.Text;
+using UnityEditor;
+using UnityEngine;
+
+public static class FindPlayerPrefsUsage
+{
+    [MenuItem("Tools/Save/Find PlayerPrefs Usage")]
+    static void Find()
+    {
+        var sb = new StringBuilder();
+        int fileCount = 0;
+
+        foreach (var path in Directory.GetFiles(Application.dataPath, "*.cs", SearchOption.AllDirectories))
+        {
+            if (path.EndsWith("FindPlayerPrefsUsage.cs")) continue;
+
+            var lines = File.ReadAllLines(path);
+            bool headerWritten = false;
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (!lines[i].Contains("PlayerPrefs")) continue;
+
+                if (!headerWritten)
+                {
+                    sb.AppendLine(path.Replace(Application.dataPath, "Assets").Replace('\\', '/'));
+                    headerWritten = true;
+                    fileCount++;
+                }
+                sb.AppendLine($"    L{i + 1}: {lines[i].Trim()}");
+            }
+        }
+
+        string result = fileCount == 0 ? "Tidak ada script yang pakai PlayerPrefs." : sb.ToString();
+        GUIUtility.systemCopyBuffer = result;
+        Debug.Log($"Ditemukan {fileCount} file. Hasil sudah di-copy ke clipboard.\n{result}");
+    }
+}
