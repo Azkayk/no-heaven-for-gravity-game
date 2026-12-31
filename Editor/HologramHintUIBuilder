@@ -1,0 +1,141 @@
+using TMPro;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.UI;
+
+public static class HologramHintUIBuilder
+{
+    [MenuItem("Tools/Create Hologram Hint UI")]
+    private static void Build()
+    {
+        HologramHint hint = Selection.activeGameObject != null
+            ? Selection.activeGameObject.GetComponent<HologramHint>()
+            : null;
+
+        if (hint == null)
+        {
+            EditorUtility.DisplayDialog("Hologram Hint UI",
+                "Pilih dulu object yang memasang script HologramHint di Hierarchy, lalu jalankan menu ini lagi.", "OK");
+            return;
+        }
+
+        if (hint.panel != null)
+        {
+            EditorUtility.DisplayDialog("Hologram Hint UI",
+                "UI sudah terhubung. Hapus object lama dan kosongkan slotnya kalau mau membuat ulang.", "OK");
+            return;
+        }
+
+        Undo.RegisterCompleteObjectUndo(hint, "Create Hologram Hint UI");
+
+        // ---- Canvas ----
+        var canvasGO = new GameObject("HintCanvas",
+            typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
+        Undo.RegisterCreatedObjectUndo(canvasGO, "Create Hologram Hint UI");
+
+        var canvas = canvasGO.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 57;
+
+        var scaler = canvasGO.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920, 1080);
+        scaler.matchWidthOrHeight = 0.5f;
+
+        Color cyan = new Color(0.35f, 0.95f, 1f, 1f);
+        Color cyanSoft = new Color(0.35f, 0.95f, 1f, 0.85f);
+
+        // ---- Panel (lebarnya dianimasikan, isi dipotong RectMask2D) ----
+        Image panel = NewImage("HologramPanel", canvasGO.transform, new Vector2(700, 300), Vector2.zero,
+            new Color(0.03f, 0.2f, 0.26f, 0.6f));
+        panel.raycastTarget = false;
+
+        RectTransform prt = panel.rectTransform;
+        prt.anchorMin = new Vector2(1f, 0.5f);
+        prt.anchorMax = new Vector2(1f, 0.5f);
+        prt.pivot = new Vector2(0.5f, 0.5f);
+        prt.anchoredPosition = new Vector2(-420f, -40f); // sisi kanan layar, sedikit di bawah tengah
+
+        var outline = panel.gameObject.AddComponent<UnityEngine.UI.Outline>();
+        outline.effectColor = new Color(0.35f, 0.95f, 1f, 0.45f);
+        outline.effectDistance = new Vector2(2f, -2f);
+
+        panel.gameObject.AddComponent<RectMask2D>();
+        var group = panel.gameObject.AddComponent<CanvasGroup>();
+        group.blocksRaycasts = false;
+        group.interactable = false;
+
+        // ---- Isi (lebar tetap, tetap di tengah supaya terungkap dari tengah) ----
+        RectTransform content = NewUI("Content", panel.transform);
+        content.sizeDelta = new Vector2(700, 300);
+
+        NewImage("FrameTop", content, new Vector2(700, 3), new Vector2(0f, 147f), cyanSoft).raycastTarget = false;
+        NewImage("FrameBottom", content, new Vector2(700, 3), new Vector2(0f, -147f), cyanSoft).raycastTarget = false;
+
+        TextMeshProUGUI label = NewText("Label", content, "COMBAT TUTORIAL", 22, TextAlignmentOptions.Left,
+            cyan, new Vector2(628, 30), new Vector2(0f, 110f));
+        label.fontStyle = FontStyles.Bold;
+
+        TextMeshProUGUI title = NewText("Title", content, "TITLE", 46, TextAlignmentOptions.Left,
+            Color.white, new Vector2(628, 60), new Vector2(0f, 66f));
+        title.fontStyle = FontStyles.Bold;
+
+        NewImage("Underline", content, new Vector2(628, 3), new Vector2(0f, 30f), cyanSoft).raycastTarget = false;
+
+        TextMeshProUGUI keyLine = NewText("KeyLine", content, "KEY", 34, TextAlignmentOptions.Left,
+            new Color(0.7f, 1f, 0.95f, 1f), new Vector2(628, 46), new Vector2(0f, -4f));
+        keyLine.fontStyle = FontStyles.Bold;
+
+        TextMeshProUGUI desc = NewText("Description", content, "Description", 28, TextAlignmentOptions.TopLeft,
+            new Color(1f, 1f, 1f, 0.92f), new Vector2(628, 118), new Vector2(0f, -84f));
+        desc.enableAutoSizing = true;
+        desc.fontSizeMin = 18;
+        desc.fontSizeMax = 28;
+
+        // ---- Hubungkan ----
+        hint.panel = prt;
+        hint.group = group;
+        hint.labelText = label;
+        hint.titleText = title;
+        hint.keyText = keyLine;
+        hint.descText = desc;
+
+        EditorUtility.SetDirty(hint);
+        EditorSceneManager.MarkSceneDirty(hint.gameObject.scene);
+    }
+
+    // ---------- Helper ----------
+
+    private static RectTransform NewUI(string name, Transform parent)
+    {
+        var go = new GameObject(name, typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        return go.GetComponent<RectTransform>();
+    }
+
+    private static Image NewImage(string name, Transform parent, Vector2 size, Vector2 pos, Color color)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.sizeDelta = size;
+        rt.anchoredPosition = pos;
+        var img = rt.gameObject.AddComponent<Image>();
+        img.color = color;
+        return img;
+    }
+
+    private static TextMeshProUGUI NewText(string name, Transform parent, string text, float fontSize,
+        TextAlignmentOptions align, Color color, Vector2 size, Vector2 pos)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.sizeDelta = size;
+        rt.anchoredPosition = pos;
+        var t = rt.gameObject.AddComponent<TextMeshProUGUI>();
+        t.text = text;
+        t.fontSize = fontSize;
+        t.alignment = align;
+        t.color = color;
+        t.raycastTarget = false;
+        return t;
+    }
+}
