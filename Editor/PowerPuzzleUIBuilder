@@ -1,0 +1,199 @@
+using TMPro;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.UI;
+
+public static class PowerPuzzleUIBuilder
+{
+    [MenuItem("Tools/Create Power Routing Puzzle UI")]
+    private static void Build()
+    {
+        PowerRoutingPuzzle puzzle = Selection.activeGameObject != null
+            ? Selection.activeGameObject.GetComponent<PowerRoutingPuzzle>()
+            : null;
+
+        if (puzzle == null)
+        {
+            EditorUtility.DisplayDialog("Power Routing Puzzle",
+                "Pilih dulu object yang memasang script PowerRoutingPuzzle di Hierarchy, lalu jalankan menu ini lagi.", "OK");
+            return;
+        }
+
+        if (puzzle.puzzlePanel != null)
+        {
+            EditorUtility.DisplayDialog("Power Routing Puzzle",
+                "UI puzzle sudah terhubung. Hapus UI lama dan kosongkan slot Puzzle Panel kalau mau membuat ulang.", "OK");
+            return;
+        }
+
+        Undo.RegisterCompleteObjectUndo(puzzle, "Create Power Routing UI");
+
+        // ---- EventSystem (kalau belum ada) ----
+        if (Object.FindFirstObjectByType<EventSystem>() == null)
+        {
+            var es = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
+            Undo.RegisterCreatedObjectUndo(es, "Create Power Routing UI");
+        }
+
+        // ---- Canvas ----
+        var canvasGO = new GameObject("PowerPuzzleCanvas",
+            typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+        Undo.RegisterCreatedObjectUndo(canvasGO, "Create Power Routing UI");
+
+        var canvas = canvasGO.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 50;
+
+        var scaler = canvasGO.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920, 1080);
+        scaler.matchWidthOrHeight = 0.5f;
+
+        // ---- Panel puzzle ----
+        Image dim = NewFullScreenPanel("PuzzlePanel", canvasGO.transform, new Color(0, 0, 0, 0.65f));
+        Image bg = NewImage("Background", dim.transform, new Vector2(1200, 700), Vector2.zero,
+            new Color(0.16f, 0.2f, 0.28f, 1f));
+
+        string[] labels = { "A", "B", "C", "D" };
+        float[] xs = { -390f, -130f, 130f, 390f };
+        var units = new PowerRoutingPuzzle.SwitchUnit[4];
+
+        for (int i = 0; i < 4; i++)
+        {
+            Image lamp = NewImage("Lamp_" + labels[i], bg.transform, new Vector2(120, 120),
+                new Vector2(xs[i], 150), new Color(0.25f, 0.25f, 0.25f, 1f));
+            lamp.preserveAspect = true;
+            lamp.raycastTarget = false;
+
+            Button sw = NewButton("Switch_" + labels[i], bg.transform, new Vector2(170, 230),
+                new Vector2(xs[i], -60), new Color(0.45f, 0.45f, 0.45f, 1f), null, Color.white);
+            sw.image.preserveAspect = true;
+
+            NewText("Label_" + labels[i], bg.transform, labels[i], 56, TextAlignmentOptions.Center,
+                Color.white, new Vector2(120, 70), new Vector2(xs[i], -215));
+
+            units[i] = new PowerRoutingPuzzle.SwitchUnit
+            {
+                label = labels[i],
+                button = sw,
+                switchImage = sw.image,
+                lampImage = lamp
+            };
+        }
+
+        Button reset = NewButton("ResetButton", bg.transform, new Vector2(200, 70), new Vector2(-200, -300),
+            new Color(0.05f, 0.05f, 0.05f, 1f), "RESET", Color.white);
+        Button confirm = NewButton("ConfirmButton", bg.transform, new Vector2(200, 70), new Vector2(200, -300),
+            Color.white, "OK", Color.black);
+        Button close = NewButton("CloseButton", bg.transform, new Vector2(70, 70), new Vector2(560, 310),
+            new Color(0.8f, 0.2f, 0.2f, 1f), "X", Color.white);
+        Button sticky = NewButton("StickyNoteButton", bg.transform, new Vector2(150, 150), new Vector2(-500, 260),
+            new Color(1f, 0.9f, 0.4f, 1f), "NOTE", new Color(0.2f, 0.15f, 0.05f, 1f));
+        sticky.transform.localRotation = Quaternion.Euler(0, 0, 6f);
+
+        // ---- Panel petunjuk (di atas panel puzzle) ----
+        Image hintDim = NewFullScreenPanel("HintPanel", canvasGO.transform, new Color(0, 0, 0, 0.75f));
+        Image paper = NewImage("HintBackground", hintDim.transform, new Vector2(1000, 620), Vector2.zero,
+            new Color(1f, 0.93f, 0.55f, 1f));
+        paper.raycastTarget = false;
+
+        Color ink = new Color(0.15f, 0.12f, 0.05f, 1f);
+        TextMeshProUGUI title = NewText("Title", paper.transform, "TRANSIT POWER ROUTING", 56,
+            TextAlignmentOptions.Center, ink, new Vector2(900, 90), new Vector2(0, 235));
+        title.fontStyle = FontStyles.Bold;
+
+        TextMeshProUGUI body = NewText("Body", paper.transform, "", 34, TextAlignmentOptions.TopLeft,
+            ink, new Vector2(900, 400), new Vector2(0, -35));
+        body.enableAutoSizing = true;
+        body.fontSizeMin = 18;
+        body.fontSizeMax = 34;
+
+        NewText("CloseInfo", paper.transform, "Klik di mana saja atau tekan Esc untuk menutup", 26,
+            TextAlignmentOptions.Center, new Color(0.35f, 0.3f, 0.1f, 1f), new Vector2(900, 50), new Vector2(0, -270));
+
+        hintDim.gameObject.SetActive(false);
+
+        // ---- Hubungkan ke script ----
+        puzzle.puzzlePanel = dim.gameObject;
+        puzzle.switches = units;
+        puzzle.resetButton = reset;
+        puzzle.confirmButton = confirm;
+        puzzle.closeButton = close;
+        puzzle.stickyNoteButton = sticky;
+        puzzle.hintPanel = hintDim.gameObject;
+        puzzle.hintTitle = title;
+        puzzle.hintBody = body;
+
+        EditorUtility.SetDirty(puzzle);
+        EditorSceneManager.MarkSceneDirty(puzzle.gameObject.scene);
+        Selection.activeGameObject = canvasGO;
+    }
+
+    // ---------- Helper ----------
+
+    private static RectTransform NewUI(string name, Transform parent)
+    {
+        var go = new GameObject(name, typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        return go.GetComponent<RectTransform>();
+    }
+
+    private static Image NewFullScreenPanel(string name, Transform parent, Color color)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.anchorMin = Vector2.zero;
+        rt.anchorMax = Vector2.one;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+        var img = rt.gameObject.AddComponent<Image>();
+        img.color = color;
+        return img;
+    }
+
+    private static Image NewImage(string name, Transform parent, Vector2 size, Vector2 pos, Color color)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.sizeDelta = size;
+        rt.anchoredPosition = pos;
+        var img = rt.gameObject.AddComponent<Image>();
+        img.color = color;
+        return img;
+    }
+
+    private static Button NewButton(string name, Transform parent, Vector2 size, Vector2 pos,
+        Color color, string label, Color labelColor)
+    {
+        Image img = NewImage(name, parent, size, pos, color);
+        var btn = img.gameObject.AddComponent<Button>();
+        btn.targetGraphic = img;
+
+        ColorBlock c = btn.colors;
+        c.pressedColor = new Color(0.65f, 0.65f, 0.65f, 1f);
+        c.selectedColor = Color.white;
+        c.fadeDuration = 0.1f;
+        btn.colors = c;
+
+        if (!string.IsNullOrEmpty(label))
+            NewText("Text", img.transform, label, 36, TextAlignmentOptions.Center, labelColor, size, Vector2.zero);
+
+        return btn;
+    }
+
+    private static TextMeshProUGUI NewText(string name, Transform parent, string text, float fontSize,
+        TextAlignmentOptions align, Color color, Vector2 size, Vector2 pos)
+    {
+        RectTransform rt = NewUI(name, parent);
+        rt.sizeDelta = size;
+        rt.anchoredPosition = pos;
+        var t = rt.gameObject.AddComponent<TextMeshProUGUI>();
+        t.text = text;
+        t.fontSize = fontSize;
+        t.alignment = align;
+        t.color = color;
+        t.raycastTarget = false;
+        return t;
+    }
+}
