@@ -1,0 +1,14 @@
+using UnityEditor;
+using UnityEngine;
+
+public static class ResetProgressMenu
+{
+    [MenuItem("Tools/Reset Game Progress Flags")]
+    private static void Reset()
+    {
+        ProgressFlags.ClearAll();
+        PlayerPrefs.DeleteKey("Seen_OutsideGate_Credits");
+        PlayerPrefs.Save();
+        Debug.Log("[Progress] Penanda progres direset (gerbang, captcha, dialog, tutorial, dll).");
+    }
+}
